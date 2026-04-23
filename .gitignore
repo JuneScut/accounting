@@ -1,0 +1,8 @@
+node_modules
+.next
+dist
+coverage
+*.db
+*.sqlite
+uploads
+package-lock.json
