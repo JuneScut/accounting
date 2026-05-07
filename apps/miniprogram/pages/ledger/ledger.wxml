@@ -1,0 +1,62 @@
+<view class="page ledger-page">
+  <view class="topbar">
+    <button class="text-button" bindtap="resetMonth">本月</button>
+    <text class="topbar-title">{{ledgerData.title || "日常账本"}}</text>
+    <button class="icon-button" bindtap="goEntry">＋</button>
+  </view>
+
+  <view class="month-switcher">
+    <button class="icon-button" data-month="{{previousMonth}}" bindtap="switchMonth">‹</button>
+    <text class="month-label">{{ledgerData.monthLabel || month}}</text>
+    <button class="icon-button" data-month="{{nextMonth}}" bindtap="switchMonth">›</button>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">加载中</view>
+  <view wx:elif="{{error}}" class="error-state">{{error}}</view>
+  <block wx:else>
+    <view class="summary section">
+      <text class="summary-eyebrow">{{ledgerData.summary.eyebrow}}</text>
+      <text class="summary-amount">{{ledgerData.summary.amount}}</text>
+      <view class="summary-supporting">
+        <view wx:for="{{ledgerData.summary.supporting}}" wx:key="label" class="summary-supporting-item">
+          <text>{{item.label}}</text>
+          <text>{{item.value}}</text>
+        </view>
+      </view>
+      <view class="metric-grid">
+        <view wx:for="{{ledgerData.summary.metrics}}" wx:key="label" class="metric-card {{item.tone}}">
+          <text class="metric-label">{{item.label}}</text>
+          <text class="metric-value">{{item.value}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="ledger-actions">
+      <button class="text-button" bindtap="goCalendar">收支日历</button>
+    </view>
+
+    <view wx:if="{{ledgerData.groupedEntries.length}}" class="ledger-list">
+      <view wx:for="{{ledgerData.groupedEntries}}" wx:key="dateLabel" class="day-section section">
+        <view class="day-header">
+          <view>
+            <text class="day-date">{{item.dateLabel}}</text>
+            <text class="day-weekday">{{item.weekdayLabel}}</text>
+          </view>
+          <text class="day-expense">支出 {{item.totalExpense}}</text>
+        </view>
+        <view wx:for="{{item.entries}}" wx:for-item="entry" wx:key="id" class="entry-row">
+          <view class="entry-icon">{{entry.initial}}</view>
+          <view class="entry-main">
+            <text class="entry-category">{{entry.category}}</text>
+            <text class="entry-note">{{entry.time}}{{entry.meta ? " · " + entry.meta : ""}}</text>
+          </view>
+          <text class="entry-amount {{entry.tone}}">{{entry.amount}}</text>
+          <button class="entry-delete" data-transaction-id="{{entry.transactionId}}" catchtap="deleteEntry">删除</button>
+        </view>
+      </view>
+    </view>
+    <view wx:else class="empty-state">当前月份暂无账目</view>
+  </block>
+
+  <button class="fab" bindtap="goEntry">＋</button>
+</view>

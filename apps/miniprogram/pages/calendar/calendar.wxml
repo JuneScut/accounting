@@ -1,0 +1,31 @@
+<view class="page calendar-page">
+  <view class="topbar">
+    <button class="icon-button" bindtap="goBack">‹</button>
+    <text class="topbar-title">{{calendarData.title || "收支日历"}}</text>
+    <view class="icon-button ghost"></view>
+  </view>
+
+  <view class="month-switcher">
+    <button class="icon-button" data-month="{{previousMonth}}" bindtap="switchMonth">‹</button>
+    <text class="month-label">{{calendarData.monthLabel || month}}</text>
+    <button class="icon-button" data-month="{{nextMonth}}" bindtap="switchMonth">›</button>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">加载中</view>
+  <view wx:elif="{{error}}" class="error-state">{{error}}</view>
+  <block wx:else>
+    <view class="calendar section">
+      <view class="weekday-row">
+        <text wx:for="{{calendarData.weekdays}}" wx:key="*this">{{item}}</text>
+      </view>
+      <view class="calendar-grid">
+        <view wx:for="{{calendarData.days}}" wx:key="id" class="calendar-cell {{item.isCurrentMonth ? '' : 'muted'}}">
+          <text class="day-number">{{item.day}}</text>
+          <text class="income">{{item.income}}</text>
+          <text class="expense">{{item.expense}}</text>
+        </view>
+      </view>
+    </view>
+    <view wx:if="{{calendarData.emptyStateLabel}}" class="empty-state">{{calendarData.emptyStateLabel}}</view>
+  </block>
+</view>

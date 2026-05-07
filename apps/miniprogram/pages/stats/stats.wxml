@@ -1,0 +1,62 @@
+<view class="page stats-page">
+  <view class="topbar">
+    <view class="icon-button ghost"></view>
+    <text class="topbar-title">{{statsData.title || "统计"}}</text>
+    <view class="icon-button ghost"></view>
+  </view>
+
+  <view class="range-tabs">
+    <text wx:for="{{rangeLabels}}" wx:key="*this" class="range-chip {{item === activeRange ? 'active' : ''}}">{{item}}</text>
+  </view>
+
+  <view class="month-switcher">
+    <button class="icon-button" data-month="{{previousMonth}}" bindtap="switchMonth">‹</button>
+    <text class="month-label">{{statsData.monthLabel || month}}</text>
+    <button class="icon-button" data-month="{{nextMonth}}" bindtap="switchMonth">›</button>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">加载中</view>
+  <view wx:elif="{{error}}" class="error-state">{{error}}</view>
+  <block wx:else>
+    <view wx:for="{{statsData.summarySections}}" wx:key="title" class="stats-section section">
+      <text class="section-title">{{item.title}}</text>
+      <view class="metrics">
+        <view wx:for="{{item.metrics}}" wx:for-item="metric" wx:key="label" class="metric">
+          <text>{{metric.label}}</text>
+          <text>{{metric.value}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="section chart-section">
+      <text class="section-title">净资产趋势图</text>
+      <view class="trend-row">
+        <view wx:for="{{statsData.trendSeries}}" wx:key="label" class="trend-point">
+          <view class="trend-bar" style="height: {{item.barHeight}}rpx;"></view>
+          <text>{{item.label}}</text>
+        </view>
+      </view>
+      <view wx:if="{{!statsData.trendSeries.length}}" class="inner-empty">暂无趋势数据</view>
+    </view>
+
+    <view class="section breakdown-section">
+      <text class="section-title">分类拆分</text>
+      <view wx:for="{{statsData.categoryBreakdown}}" wx:key="name" class="breakdown-row">
+        <view class="color-dot" style="background: {{item.color}}"></view>
+        <text class="breakdown-name">{{item.name}}</text>
+        <text class="breakdown-meta">{{item.percent}} · {{item.count}}</text>
+        <text class="breakdown-amount">{{item.amount}}</text>
+      </view>
+      <view wx:if="{{!statsData.categoryBreakdown.length}}" class="inner-empty">暂无支出分类</view>
+    </view>
+
+    <view class="section table-section">
+      <view wx:for="{{statsData.monthlyTable}}" wx:key="label" class="table-row">
+        <text>{{item.label}}</text>
+        <text>{{item.expense}}</text>
+        <text>{{item.income}}</text>
+        <text>{{item.balance}}</text>
+      </view>
+    </view>
+  </block>
+</view>

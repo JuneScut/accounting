@@ -1,0 +1,47 @@
+.ghost {
+  opacity: 0;
+}
+
+.asset-hero,
+.asset-card {
+  padding: 30rpx;
+}
+
+.asset-eyebrow,
+.asset-title,
+.asset-description,
+.asset-card-title,
+.asset-card-description {
+  display: block;
+}
+
+.asset-eyebrow {
+  color: #766f65;
+  font-size: 22rpx;
+  text-transform: uppercase;
+}
+
+.asset-title {
+  margin-top: 12rpx;
+  font-size: 44rpx;
+  font-weight: 800;
+}
+
+.asset-description {
+  margin-top: 14rpx;
+  color: #5f574e;
+  font-size: 26rpx;
+  line-height: 1.6;
+}
+
+.asset-card-title {
+  font-size: 30rpx;
+  font-weight: 800;
+}
+
+.asset-card-description {
+  margin-top: 10rpx;
+  color: #766f65;
+  font-size: 25rpx;
+  line-height: 1.55;
+}

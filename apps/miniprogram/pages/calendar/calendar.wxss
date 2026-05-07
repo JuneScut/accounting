@@ -1,0 +1,63 @@
+.ghost {
+  opacity: 0;
+}
+
+.calendar {
+  overflow: hidden;
+}
+
+.weekday-row,
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.weekday-row {
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid #efe5d8;
+  color: #766f65;
+  font-size: 22rpx;
+  text-align: center;
+}
+
+.calendar-cell {
+  min-height: 128rpx;
+  padding: 12rpx 8rpx;
+  border-right: 1rpx solid #f2eadf;
+  border-bottom: 1rpx solid #f2eadf;
+}
+
+.calendar-cell:nth-child(7n) {
+  border-right: 0;
+}
+
+.calendar-cell.muted {
+  color: #b8aca0;
+  background: #faf5ee;
+}
+
+.day-number,
+.income,
+.expense {
+  display: block;
+  text-align: center;
+}
+
+.day-number {
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.income,
+.expense {
+  margin-top: 8rpx;
+  font-size: 20rpx;
+}
+
+.income {
+  color: #2e8f62;
+}
+
+.expense {
+  color: #bd4b3f;
+}

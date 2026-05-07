@@ -1,0 +1,58 @@
+<view class="page entry-page">
+  <view class="topbar">
+    <button class="text-button" bindtap="submit" disabled="{{!canSubmit || saving}}">{{saving ? "保存中" : "完成"}}</button>
+    <text class="topbar-title">记一笔</text>
+    <button class="text-button" bindtap="submit" disabled="{{!canSubmit || saving}}">保存</button>
+  </view>
+
+  <view class="mode-tabs section">
+    <button
+      wx:for="{{modes}}"
+      wx:key="id"
+      class="mode-tab {{mode === item.id ? 'active' : ''}}"
+      data-mode="{{item.id}}"
+      bindtap="onModeTap"
+    >{{item.label}}</button>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">加载分类中</view>
+  <block wx:else>
+    <view class="amount-panel section">
+      <text class="amount-symbol">¥</text>
+      <input class="amount-input" type="digit" value="{{amount}}" placeholder="0.00" bindinput="onAmountInput" />
+    </view>
+
+    <view class="form section">
+      <picker range="{{categories}}" range-key="label" value="{{categoryIndex}}" bindchange="onCategoryChange">
+        <view class="form-row">
+          <text>大类</text>
+          <text>{{categories[categoryIndex].label || "请选择"}}</text>
+        </view>
+      </picker>
+      <picker range="{{subcategories}}" range-key="label" value="{{subcategoryIndex}}" bindchange="onSubcategoryChange">
+        <view class="form-row">
+          <text>小类</text>
+          <text>{{subcategories[subcategoryIndex].label || "请选择"}}</text>
+        </view>
+      </picker>
+      <picker mode="date" value="{{selectedDate}}" bindchange="onDateChange">
+        <view class="form-row">
+          <text>日期</text>
+          <text>{{selectedDate}}</text>
+        </view>
+      </picker>
+      <picker mode="time" value="{{selectedTime}}" bindchange="onTimeChange">
+        <view class="form-row">
+          <text>时间</text>
+          <text>{{selectedTime}}</text>
+        </view>
+      </picker>
+      <view class="note-row">
+        <text>备注</text>
+        <input class="note-input" value="{{note}}" placeholder="可选" bindinput="onNoteInput" />
+      </view>
+    </view>
+
+    <view wx:if="{{!canSubmit}}" class="entry-hint">需要选择已接入后端 ID 的分类，并输入金额。</view>
+  </block>
+</view>

@@ -1,0 +1,74 @@
+.mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 8rpx;
+}
+
+.mode-tab {
+  height: 72rpx;
+  border-radius: 12rpx;
+  color: #5f574e;
+  font-size: 28rpx;
+}
+
+.mode-tab.active {
+  color: #fff;
+  background: #191613;
+}
+
+.amount-panel {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 34rpx 28rpx;
+}
+
+.amount-symbol {
+  font-size: 42rpx;
+  font-weight: 800;
+}
+
+.amount-input {
+  flex: 1;
+  height: 80rpx;
+  font-size: 58rpx;
+  font-weight: 800;
+}
+
+.form {
+  overflow: hidden;
+}
+
+.form-row,
+.note-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 96rpx;
+  padding: 0 28rpx;
+  border-bottom: 1rpx solid #f0e7dc;
+  color: #191613;
+  font-size: 28rpx;
+}
+
+.note-row {
+  gap: 24rpx;
+  border-bottom: 0;
+}
+
+.form-row text:first-child,
+.note-row text {
+  color: #766f65;
+}
+
+.note-input {
+  flex: 1;
+  text-align: right;
+}
+
+.entry-hint {
+  margin-top: 24rpx;
+  color: #8e4f45;
+  font-size: 24rpx;
+  text-align: center;
+}

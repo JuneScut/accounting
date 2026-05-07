@@ -1,0 +1,13 @@
+{
+  "appid": "touristappid",
+  "projectname": "accounting-miniprogram",
+  "miniprogramRoot": "./",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "postcss": true,
+    "minified": true
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.7.12"
+}

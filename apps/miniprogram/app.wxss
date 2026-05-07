@@ -1,0 +1,94 @@
+page {
+  min-height: 100vh;
+  background: #f7f2ea;
+  color: #191613;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+view,
+text,
+button,
+input,
+textarea,
+picker {
+  box-sizing: border-box;
+}
+
+button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 1;
+}
+
+.page {
+  min-height: 100vh;
+  padding: 24rpx 24rpx 160rpx;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 72rpx;
+}
+
+.topbar-title {
+  font-size: 38rpx;
+  font-weight: 700;
+}
+
+.icon-button,
+.text-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72rpx;
+  height: 64rpx;
+  border-radius: 16rpx;
+  color: #191613;
+  font-size: 26rpx;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.text-button {
+  padding: 0 24rpx;
+}
+
+.month-switcher {
+  display: grid;
+  grid-template-columns: 72rpx 1fr 72rpx;
+  align-items: center;
+  gap: 12rpx;
+  margin: 20rpx 0;
+}
+
+.month-label {
+  text-align: center;
+  font-size: 30rpx;
+  font-weight: 700;
+}
+
+.section {
+  margin-top: 20rpx;
+  border-radius: 16rpx;
+  background: #fffdf9;
+  box-shadow: 0 12rpx 36rpx rgba(63, 46, 28, 0.08);
+}
+
+.empty-state,
+.error-state {
+  margin-top: 32rpx;
+  padding: 48rpx 24rpx;
+  border-radius: 16rpx;
+  text-align: center;
+  color: #766f65;
+  background: rgba(255, 253, 249, 0.76);
+}
+
+.loading {
+  padding: 64rpx 24rpx;
+  color: #766f65;
+  text-align: center;
+}

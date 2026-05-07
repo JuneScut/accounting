@@ -1,0 +1,18 @@
+<view class="page assets-page">
+  <view class="topbar">
+    <view class="icon-button ghost"></view>
+    <text class="topbar-title">{{assetsData.title}}</text>
+    <view class="icon-button ghost"></view>
+  </view>
+
+  <view class="asset-hero section">
+    <text class="asset-eyebrow">Placeholder</text>
+    <text class="asset-title">{{assetsData.title}}</text>
+    <text class="asset-description">{{assetsData.description}}</text>
+  </view>
+
+  <view wx:for="{{assetsData.placeholders}}" wx:key="title" class="asset-card section">
+    <text class="asset-card-title">{{item.title}}</text>
+    <text class="asset-card-description">{{item.description}}</text>
+  </view>
+</view>

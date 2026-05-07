@@ -1,0 +1,38 @@
+{
+  "pages": [
+    "pages/ledger/ledger",
+    "pages/entry/entry",
+    "pages/calendar/calendar",
+    "pages/stats/stats",
+    "pages/assets/assets"
+  ],
+  "window": {
+    "navigationBarTitleText": "日常账本",
+    "navigationBarBackgroundColor": "#f7f2ea",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f2ea"
+  },
+  "tabBar": {
+    "color": "#7b746b",
+    "selectedColor": "#14110f",
+    "backgroundColor": "#fffdf9",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/ledger/ledger",
+        "text": "账本"
+      },
+      {
+        "pagePath": "pages/assets/assets",
+        "text": "资产"
+      },
+      {
+        "pagePath": "pages/stats/stats",
+        "text": "统计"
+      }
+    ]
+  },
+  "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}
