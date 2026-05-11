@@ -19,12 +19,13 @@ func NewImportRepository(db *sql.DB) *ImportRepository {
 func (r *ImportRepository) CreateBatch(ctx context.Context, batch domain.ImportBatch) (domain.ImportBatch, error) {
 	result, err := r.db.ExecContext(ctx, `
 		INSERT INTO import_batches (
-			file_name, bank, account_mask, period_start, period_end, status,
+			user_id, file_name, bank, account_mask, period_start, period_end, status,
 			imported_count, skipped_wealth_count, skipped_duplicate_count,
 			skipped_unmapped_count, matched_refund_reversal_count, imported_unmatched_refund_count
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
+		batch.UserID,
 		batch.FileName,
 		batch.Bank,
 		batch.AccountMask,
@@ -48,15 +49,15 @@ func (r *ImportRepository) CreateBatch(ctx context.Context, batch domain.ImportB
 	}
 
 	batch.ID = id
-	return r.GetBatch(ctx, id)
+	return r.GetBatch(ctx, batch.UserID, id)
 }
 
 func (r *ImportRepository) UpdateBatch(ctx context.Context, batch domain.ImportBatch) error {
-	_, err := r.db.ExecContext(ctx, `
+	result, err := r.db.ExecContext(ctx, `
 		UPDATE import_batches
 		SET status = ?, imported_count = ?, skipped_wealth_count = ?, skipped_duplicate_count = ?,
 			skipped_unmapped_count = ?, matched_refund_reversal_count = ?, imported_unmatched_refund_count = ?
-		WHERE id = ?
+		WHERE id = ? AND user_id = ?
 	`,
 		batch.Status,
 		batch.ImportedCount,
@@ -66,8 +67,19 @@ func (r *ImportRepository) UpdateBatch(ctx context.Context, batch domain.ImportB
 		batch.MatchedRefundReversalCount,
 		batch.ImportedUnmatchedRefundCount,
 		batch.ID,
+		batch.UserID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (r *ImportRepository) CreateItem(ctx context.Context, item domain.ImportBatchItem) (domain.ImportBatchItem, error) {
@@ -137,7 +149,7 @@ func (r *ImportRepository) DeleteItem(ctx context.Context, batchID int64, itemID
 	return err
 }
 
-func (r *ImportRepository) DeleteBatch(ctx context.Context, batchID int64) error {
+func (r *ImportRepository) DeleteBatch(ctx context.Context, userID int64, batchID int64) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -146,15 +158,15 @@ func (r *ImportRepository) DeleteBatch(ctx context.Context, batchID int64) error
 
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM import_batch_items
-		WHERE batch_id = ?
-	`, batchID); err != nil {
+		WHERE batch_id IN (SELECT id FROM import_batches WHERE id = ? AND user_id = ?)
+	`, batchID, userID); err != nil {
 		return err
 	}
 
 	result, err := tx.ExecContext(ctx, `
 		DELETE FROM import_batches
-		WHERE id = ?
-	`, batchID)
+		WHERE id = ? AND user_id = ?
+	`, batchID, userID)
 	if err != nil {
 		return err
 	}
@@ -170,15 +182,16 @@ func (r *ImportRepository) DeleteBatch(ctx context.Context, batchID int64) error
 	return tx.Commit()
 }
 
-func (r *ImportRepository) ListBatches(ctx context.Context) ([]domain.ImportBatch, error) {
+func (r *ImportRepository) ListBatches(ctx context.Context, userID int64) ([]domain.ImportBatch, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, file_name, bank, account_mask, period_start, period_end, status,
+		SELECT id, user_id, file_name, bank, account_mask, period_start, period_end, status,
 		       imported_count, skipped_wealth_count, skipped_duplicate_count,
 		       skipped_unmapped_count, matched_refund_reversal_count,
 		       imported_unmatched_refund_count, created_at
 		FROM import_batches
+		WHERE user_id = ?
 		ORDER BY id DESC
-	`)
+	`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -196,15 +209,15 @@ func (r *ImportRepository) ListBatches(ctx context.Context) ([]domain.ImportBatc
 	return batches, rows.Err()
 }
 
-func (r *ImportRepository) GetBatch(ctx context.Context, id int64) (domain.ImportBatch, error) {
+func (r *ImportRepository) GetBatch(ctx context.Context, userID int64, id int64) (domain.ImportBatch, error) {
 	row := r.db.QueryRowContext(ctx, `
-		SELECT id, file_name, bank, account_mask, period_start, period_end, status,
+		SELECT id, user_id, file_name, bank, account_mask, period_start, period_end, status,
 		       imported_count, skipped_wealth_count, skipped_duplicate_count,
 		       skipped_unmapped_count, matched_refund_reversal_count,
 		       imported_unmatched_refund_count, created_at
 		FROM import_batches
-		WHERE id = ?
-	`, id)
+		WHERE id = ? AND user_id = ?
+	`, id, userID)
 
 	batch, err := scanImportBatch(row)
 	if err != nil {
@@ -244,14 +257,16 @@ func (r *ImportRepository) ListBatchItems(ctx context.Context, batchID int64) ([
 	return items, rows.Err()
 }
 
-func (r *ImportRepository) FingerprintExists(ctx context.Context, fingerprint string) (bool, error) {
+func (r *ImportRepository) FingerprintExists(ctx context.Context, userID int64, fingerprint string) (bool, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(1)
 		FROM import_batch_items
-		WHERE fingerprint = ?
-		  AND status IN ('imported', 'matched_refund_reversal', 'imported_unmatched_refund')
-	`, fingerprint).Scan(&count)
+		INNER JOIN import_batches ON import_batches.id = import_batch_items.batch_id
+		WHERE import_batches.user_id = ?
+		  AND import_batch_items.fingerprint = ?
+		  AND import_batch_items.status IN ('imported', 'matched_refund_reversal', 'imported_unmatched_refund')
+	`, userID, fingerprint).Scan(&count)
 	return count > 0, err
 }
 
@@ -264,6 +279,7 @@ func scanImportBatch(scanner importBatchScanner) (domain.ImportBatch, error) {
 	var createdAt string
 	err := scanner.Scan(
 		&batch.ID,
+		&batch.UserID,
 		&batch.FileName,
 		&batch.Bank,
 		&batch.AccountMask,

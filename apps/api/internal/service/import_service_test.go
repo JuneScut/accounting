@@ -33,7 +33,7 @@ func TestPreviewStatementItemSupportsCreditCardExpenseAndRefundTypes(t *testing.
 		t.Fatalf("load import categories: %v", err)
 	}
 
-	expenseItem, counters, err := svc.previewStatementItem(ctx, 1, parsedImportItem{
+	expenseItem, counters, err := svc.previewStatementItem(ctx, 1, 1, parsedImportItem{
 		Source:       "cmb",
 		Sequence:     1,
 		Date:         "2026-03-09",
@@ -51,7 +51,7 @@ func TestPreviewStatementItemSupportsCreditCardExpenseAndRefundTypes(t *testing.
 		t.Fatalf("expected no counters for ready expense item, got %+v", counters)
 	}
 
-	refundItem, counters, err := svc.previewStatementItem(ctx, 1, parsedImportItem{
+	refundItem, counters, err := svc.previewStatementItem(ctx, 1, 1, parsedImportItem{
 		Source:       "cmb",
 		Sequence:     2,
 		Date:         "2026-03-10",
@@ -69,7 +69,7 @@ func TestPreviewStatementItemSupportsCreditCardExpenseAndRefundTypes(t *testing.
 		t.Fatalf("expected no counters for ready refund item, got %+v", counters)
 	}
 
-	unmappedItem, counters, err := svc.previewStatementItem(ctx, 1, parsedImportItem{
+	unmappedItem, counters, err := svc.previewStatementItem(ctx, 1, 1, parsedImportItem{
 		Source:       "cmb",
 		Sequence:     3,
 		Date:         "2026-03-04",
@@ -115,7 +115,7 @@ func TestPreviewStatementItemSupportsWechatTransferAndIncomeDefaults(t *testing.
 		t.Fatalf("load import categories: %v", err)
 	}
 
-	neutralItem, counters, err := svc.previewStatementItem(ctx, 1, parsedImportItem{
+	neutralItem, counters, err := svc.previewStatementItem(ctx, 1, 1, parsedImportItem{
 		Source:        "wechat",
 		Sequence:      1,
 		Date:          "2026-04-01",
@@ -138,7 +138,7 @@ func TestPreviewStatementItemSupportsWechatTransferAndIncomeDefaults(t *testing.
 		t.Fatalf("expected no counters for ready neutral item, got %+v", counters)
 	}
 
-	incomeItem, counters, err := svc.previewStatementItem(ctx, 1, parsedImportItem{
+	incomeItem, counters, err := svc.previewStatementItem(ctx, 1, 1, parsedImportItem{
 		Source:        "wechat",
 		Sequence:      2,
 		Date:          "2026-04-02",
@@ -187,7 +187,7 @@ func TestPreviewStatementItemUsesCounterpartyKeywordForCMBExpenseRootCategory(t 
 		t.Fatalf("load categories by id: %v", err)
 	}
 
-	item, counters, err := svc.previewStatementItem(ctx, 1, parsedImportItem{
+	item, counters, err := svc.previewStatementItem(ctx, 1, 1, parsedImportItem{
 		Source:       "cmb",
 		Sequence:     1,
 		Date:         "2026-04-20",
@@ -248,7 +248,7 @@ func TestPreviewStatementItemUsesCounterpartyKeywordForWechatExpenseRootCategory
 		t.Fatalf("load categories by id: %v", err)
 	}
 
-	item, counters, err := svc.previewStatementItem(ctx, 1, parsedImportItem{
+	item, counters, err := svc.previewStatementItem(ctx, 1, 1, parsedImportItem{
 		Source:        "wechat",
 		Sequence:      1,
 		Date:          "2026-04-20",
@@ -324,6 +324,7 @@ func TestGetBatchNormalizesLegacyRootOnlyCategoryStoredAsChild(t *testing.T) {
 	}
 
 	batch, err := svc.importRepo.CreateBatch(ctx, domain.ImportBatch{
+		UserID:      1,
 		FileName:    "legacy-wechat.xlsx",
 		Bank:        "wechat",
 		PeriodStart: "2026-04-01",
@@ -349,7 +350,7 @@ func TestGetBatchNormalizesLegacyRootOnlyCategoryStoredAsChild(t *testing.T) {
 		t.Fatalf("create legacy item: %v", err)
 	}
 
-	loadedBatch, err := svc.GetBatch(ctx, batch.ID)
+	loadedBatch, err := svc.GetBatch(ctx, 1, batch.ID)
 	if err != nil {
 		t.Fatalf("get batch: %v", err)
 	}
@@ -365,7 +366,7 @@ func TestGetBatchNormalizesLegacyRootOnlyCategoryStoredAsChild(t *testing.T) {
 		t.Fatalf("expected no subcategory after normalization, got %+v", normalized.SubcategoryID)
 	}
 
-	reloadedBatch, err := svc.importRepo.GetBatch(ctx, batch.ID)
+	reloadedBatch, err := svc.importRepo.GetBatch(ctx, 1, batch.ID)
 	if err != nil {
 		t.Fatalf("reload batch: %v", err)
 	}

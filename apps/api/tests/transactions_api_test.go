@@ -14,6 +14,7 @@ import (
 func TestCreateAndFilterTransactions(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	categoryResp := testutil.PostJSON(t, server.URL+"/api/categories", `{
 		"name":"餐饮",
@@ -27,7 +28,7 @@ func TestCreateAndFilterTransactions(t *testing.T) {
 		t.Fatalf("decode category: %v", err)
 	}
 
-	resp := testutil.PostJSON(t, server.URL+"/api/transactions", `{
+	resp := testutil.PostJSONWithToken(t, server.URL+"/api/transactions", `{
 		"amount":16.9,
 		"type":"expense",
 		"categoryId":`+itoa(category.ID)+`,
@@ -35,7 +36,7 @@ func TestCreateAndFilterTransactions(t *testing.T) {
 		"note":"瑞幸咖啡",
 		"merchant":"瑞幸咖啡",
 		"source":"manual"
-	}`)
+	}`, token)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated {
@@ -50,7 +51,7 @@ func TestCreateAndFilterTransactions(t *testing.T) {
 		t.Fatalf("expected source manual, got %s", created.Source)
 	}
 
-	listResp := testutil.Get(t, server.URL+"/api/transactions?type=expense")
+	listResp := testutil.GetWithToken(t, server.URL+"/api/transactions?type=expense", token)
 	defer listResp.Body.Close()
 
 	var transactions []domain.Transaction
@@ -69,6 +70,7 @@ func TestCreateAndFilterTransactions(t *testing.T) {
 func TestCreateTransferTransaction(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	listResp := testutil.Get(t, server.URL+"/api/categories")
 	defer listResp.Body.Close()
@@ -89,7 +91,7 @@ func TestCreateTransferTransaction(t *testing.T) {
 		t.Fatal("expected a seeded transfer category")
 	}
 
-	resp := testutil.PostJSON(t, server.URL+"/api/transactions", `{
+	resp := testutil.PostJSONWithToken(t, server.URL+"/api/transactions", `{
 		"amount":200,
 		"type":"transfer",
 		"categoryId":`+itoa(transferCategoryID)+`,
@@ -97,11 +99,70 @@ func TestCreateTransferTransaction(t *testing.T) {
 		"note":"账户互转",
 		"merchant":"",
 		"source":"manual"
-	}`)
+	}`, token)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("expected status %d, got %d, body=%s", http.StatusCreated, resp.StatusCode, testutil.Body(t, resp))
+	}
+}
+
+func TestTransactionsAreScopedToAuthenticatedUser(t *testing.T) {
+	server := testutil.NewServer(t)
+	defer server.Close()
+	firstToken := testutil.RegisterAndTokenForEmail(t, server.URL, "first@example.com")
+	secondToken := testutil.RegisterAndTokenForEmail(t, server.URL, "second@example.com")
+
+	listResp := testutil.Get(t, server.URL+"/api/categories")
+	defer listResp.Body.Close()
+
+	var categories []domain.Category
+	if err := json.NewDecoder(listResp.Body).Decode(&categories); err != nil {
+		t.Fatalf("decode categories: %v", err)
+	}
+	var expenseCategoryID int64
+	for _, category := range categories {
+		if category.Type == "expense" && category.ParentID == nil {
+			expenseCategoryID = category.ID
+			break
+		}
+	}
+	if expenseCategoryID == 0 {
+		t.Fatal("expected seeded expense category")
+	}
+
+	createResp := testutil.PostJSONWithToken(t, server.URL+"/api/transactions", `{
+		"amount":39.9,
+		"type":"expense",
+		"categoryId":`+itoa(expenseCategoryID)+`,
+		"occurredAt":"2026-04-12T09:30:00Z",
+		"note":"first user only",
+		"merchant":"merchant",
+		"source":"manual"
+	}`, firstToken)
+	defer createResp.Body.Close()
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d, body=%s", http.StatusCreated, createResp.StatusCode, testutil.Body(t, createResp))
+	}
+
+	firstListResp := testutil.GetWithToken(t, server.URL+"/api/transactions", firstToken)
+	defer firstListResp.Body.Close()
+	var firstTransactions []domain.Transaction
+	if err := json.NewDecoder(firstListResp.Body).Decode(&firstTransactions); err != nil {
+		t.Fatalf("decode first user transactions: %v", err)
+	}
+	if len(firstTransactions) != 1 {
+		t.Fatalf("expected first user to see 1 transaction, got %d", len(firstTransactions))
+	}
+
+	secondListResp := testutil.GetWithToken(t, server.URL+"/api/transactions", secondToken)
+	defer secondListResp.Body.Close()
+	var secondTransactions []domain.Transaction
+	if err := json.NewDecoder(secondListResp.Body).Decode(&secondTransactions); err != nil {
+		t.Fatalf("decode second user transactions: %v", err)
+	}
+	if len(secondTransactions) != 0 {
+		t.Fatalf("expected second user to see 0 transactions, got %d", len(secondTransactions))
 	}
 }
 

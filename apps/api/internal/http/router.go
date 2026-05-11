@@ -15,6 +15,7 @@ func NewRouter(db *sql.DB) http.Handler {
 	categoryHandler := handler.NewCategoryHandler(db)
 	transactionHandler := handler.NewTransactionHandler(db)
 	importHandler := handler.NewImportHandler(db)
+	authHandler := handler.NewAuthHandler(db)
 
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -23,6 +24,10 @@ func NewRouter(db *sql.DB) http.Handler {
 		}
 		respond.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	mux.HandleFunc("/api/auth/register", authHandler.HandleRegister)
+	mux.HandleFunc("/api/auth/login", authHandler.HandleLogin)
+	mux.HandleFunc("/api/auth/me", authHandler.HandleMe)
+	mux.HandleFunc("/api/auth/logout", authHandler.HandleLogout)
 	mux.HandleFunc("/api/categories", categoryHandler.HandleCollection)
 	mux.HandleFunc("/api/categories/", categoryHandler.HandleItem)
 	mux.HandleFunc("/api/transactions", transactionHandler.HandleCollection)

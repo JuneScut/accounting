@@ -9,12 +9,14 @@ import (
 	"strings"
 
 	"accounting/apps/api/internal/domain"
+	"accounting/apps/api/internal/repository/sqlite"
 	"accounting/apps/api/internal/respond"
 	"accounting/apps/api/internal/service"
 )
 
 type ImportHandler struct {
-	service *service.ImportService
+	service     *service.ImportService
+	authService *service.AuthService
 }
 
 type commitImportBatchRequest struct {
@@ -22,7 +24,10 @@ type commitImportBatchRequest struct {
 }
 
 func NewImportHandler(db *sql.DB) *ImportHandler {
-	return &ImportHandler{service: service.NewImportService(db)}
+	return &ImportHandler{
+		service:     service.NewImportService(db),
+		authService: service.NewAuthService(sqlite.NewAuthRepository(db)),
+	}
 }
 
 func (h *ImportHandler) HandleCollection(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +36,13 @@ func (h *ImportHandler) HandleCollection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	batches, err := h.service.ListBatches(r.Context())
+	userID, err := requireCurrentUser(r, h.authService)
+	if err != nil {
+		respond.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	batches, err := h.service.ListBatches(r.Context(), userID)
 	if err != nil {
 		respond.Error(w, http.StatusInternalServerError, err.Error())
 		return
@@ -55,11 +66,17 @@ func (h *ImportHandler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 func (h *ImportHandler) handleUpload(
 	w http.ResponseWriter,
 	r *http.Request,
-	importFn func(ctx context.Context, header *multipart.FileHeader, file multipart.File) (domain.ImportBatch, error),
+	importFn func(ctx context.Context, userID int64, header *multipart.FileHeader, file multipart.File) (domain.ImportBatch, error),
 	badRequestMessages map[string]struct{},
 ) {
 	if r.Method != http.MethodPost {
 		http.NotFound(w, r)
+		return
+	}
+
+	userID, err := requireCurrentUser(r, h.authService)
+	if err != nil {
+		respond.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 
@@ -70,7 +87,7 @@ func (h *ImportHandler) handleUpload(
 	}
 	defer file.Close()
 
-	batch, err := importFn(r.Context(), header, file)
+	batch, err := importFn(r.Context(), userID, header, file)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, sql.ErrNoRows) || err.Error() == "missing uploaded file" {
@@ -99,6 +116,12 @@ func (h *ImportHandler) HandleItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ImportHandler) handleBatch(w http.ResponseWriter, r *http.Request, rawID string) {
+	userID, authErr := requireCurrentUser(r, h.authService)
+	if authErr != nil {
+		respond.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	id, err := parseID(rawID, "")
 	if err != nil {
 		respond.Error(w, http.StatusBadRequest, "invalid import batch id")
@@ -107,7 +130,7 @@ func (h *ImportHandler) handleBatch(w http.ResponseWriter, r *http.Request, rawI
 
 	switch r.Method {
 	case http.MethodGet:
-		batch, err := h.service.GetBatch(r.Context(), id)
+		batch, err := h.service.GetBatch(r.Context(), userID, id)
 		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, sql.ErrNoRows) {
@@ -119,7 +142,7 @@ func (h *ImportHandler) handleBatch(w http.ResponseWriter, r *http.Request, rawI
 
 		respond.JSON(w, http.StatusOK, batch)
 	case http.MethodDelete:
-		if err := h.service.DeleteBatch(r.Context(), id); err != nil {
+		if err := h.service.DeleteBatch(r.Context(), userID, id); err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, sql.ErrNoRows) {
 				status = http.StatusNotFound
@@ -142,6 +165,12 @@ func (h *ImportHandler) handleCommit(w http.ResponseWriter, r *http.Request, raw
 		return
 	}
 
+	userID, authErr := requireCurrentUser(r, h.authService)
+	if authErr != nil {
+		respond.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	id, err := parseID(rawID, "")
 	if err != nil {
 		respond.Error(w, http.StatusBadRequest, "invalid import batch id")
@@ -156,7 +185,7 @@ func (h *ImportHandler) handleCommit(w http.ResponseWriter, r *http.Request, raw
 		}
 	}
 
-	batch, err := h.service.CommitBatch(r.Context(), id, input.ItemIDs)
+	batch, err := h.service.CommitBatch(r.Context(), userID, id, input.ItemIDs)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, sql.ErrNoRows) {
@@ -172,6 +201,12 @@ func (h *ImportHandler) handleCommit(w http.ResponseWriter, r *http.Request, raw
 }
 
 func (h *ImportHandler) handleBatchItem(w http.ResponseWriter, r *http.Request, path string) {
+	userID, authErr := requireCurrentUser(r, h.authService)
+	if authErr != nil {
+		respond.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	parts := strings.Split(path, "/items/")
 	if len(parts) != 2 {
 		respond.Error(w, http.StatusBadRequest, "invalid import batch item path")
@@ -196,7 +231,7 @@ func (h *ImportHandler) handleBatchItem(w http.ResponseWriter, r *http.Request, 
 			respond.Error(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
-		batch, err := h.service.UpdateBatchItem(r.Context(), batchID, itemID, input)
+		batch, err := h.service.UpdateBatchItem(r.Context(), userID, batchID, itemID, input)
 		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, sql.ErrNoRows) {
@@ -207,7 +242,7 @@ func (h *ImportHandler) handleBatchItem(w http.ResponseWriter, r *http.Request, 
 		}
 		respond.JSON(w, http.StatusOK, batch)
 	case http.MethodDelete:
-		batch, err := h.service.DeleteBatchItem(r.Context(), batchID, itemID)
+		batch, err := h.service.DeleteBatchItem(r.Context(), userID, batchID, itemID)
 		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, sql.ErrNoRows) {

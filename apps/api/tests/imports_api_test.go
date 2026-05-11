@@ -1,7 +1,6 @@
 package tests
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -16,12 +15,14 @@ import (
 func TestImportUploadAcceptsWechatXLSXAndCreatesDraftBatch(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
-	resp := testutil.PostMultipartFile(
+	resp := testutil.PostMultipartFileWithToken(
 		t,
 		server.URL+"/api/imports/upload",
 		"file",
 		filepath.Join("..", "testdata", "wechat-pay-statement-sample.xlsx"),
+		token,
 	)
 	defer resp.Body.Close()
 
@@ -59,13 +60,14 @@ func TestImportUploadAcceptsWechatXLSXAndCreatesDraftBatch(t *testing.T) {
 func TestImportUploadRejectsUnsupportedExtensions(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	filePath := filepath.Join(t.TempDir(), "unsupported.txt")
 	if err := os.WriteFile(filePath, []byte("not a statement"), 0o600); err != nil {
 		t.Fatalf("write temp file: %v", err)
 	}
 
-	resp := testutil.PostMultipartFile(t, server.URL+"/api/imports/upload", "file", filePath)
+	resp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/upload", "file", filePath, token)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusBadRequest {
@@ -104,12 +106,14 @@ type importBatchItemDTO struct {
 func TestImportPDFCreatesDraftAndCommitsTransactions(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
-	resp := testutil.PostMultipartFile(
+	resp := testutil.PostMultipartFileWithToken(
 		t,
 		server.URL+"/api/imports/pdf",
 		"file",
 		filepath.Join("..", "testdata", "cmb-statement-sample.pdf"),
+		token,
 	)
 	defer resp.Body.Close()
 
@@ -135,7 +139,7 @@ func TestImportPDFCreatesDraftAndCommitsTransactions(t *testing.T) {
 		t.Fatal("expected wealth items to be skipped")
 	}
 
-	listResp := testutil.Get(t, server.URL+"/api/transactions")
+	listResp := testutil.GetWithToken(t, server.URL+"/api/transactions", token)
 	defer listResp.Body.Close()
 
 	var transactions []domain.Transaction
@@ -147,7 +151,7 @@ func TestImportPDFCreatesDraftAndCommitsTransactions(t *testing.T) {
 		t.Fatalf("expected 0 visible transactions before commit, got %d", len(transactions))
 	}
 
-	commitResp := testutil.PostJSON(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/commit", "{}")
+	commitResp := testutil.PostJSONWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/commit", "{}", token)
 	defer commitResp.Body.Close()
 	if commitResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected commit status %d, got %d, body=%s", http.StatusOK, commitResp.StatusCode, testutil.Body(t, commitResp))
@@ -167,7 +171,7 @@ func TestImportPDFCreatesDraftAndCommitsTransactions(t *testing.T) {
 		t.Fatalf("expected matched refund reversal count 1 after commit, got %d", committedBatch.MatchedRefundReversalCount)
 	}
 
-	postCommitListResp := testutil.Get(t, server.URL+"/api/transactions")
+	postCommitListResp := testutil.GetWithToken(t, server.URL+"/api/transactions", token)
 	defer postCommitListResp.Body.Close()
 
 	if err := json.NewDecoder(postCommitListResp.Body).Decode(&transactions); err != nil {
@@ -187,12 +191,14 @@ func TestImportPDFCreatesDraftAndCommitsTransactions(t *testing.T) {
 func TestImportCommitProcessesOnlySelectedItemIDs(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
-	resp := testutil.PostMultipartFile(
+	resp := testutil.PostMultipartFileWithToken(
 		t,
 		server.URL+"/api/imports/pdf",
 		"file",
 		filepath.Join("..", "testdata", "cmb-statement-sample.pdf"),
+		token,
 	)
 	defer resp.Body.Close()
 
@@ -216,10 +222,11 @@ func TestImportCommitProcessesOnlySelectedItemIDs(t *testing.T) {
 		t.Fatal("expected at least one ready item")
 	}
 
-	commitResp := testutil.PostJSON(
+	commitResp := testutil.PostJSONWithToken(
 		t,
 		server.URL+"/api/imports/"+int64String(batch.ID)+"/commit",
 		`{"itemIds":[`+int64String(selectedID)+`]}`,
+		token,
 	)
 	defer commitResp.Body.Close()
 
@@ -259,12 +266,14 @@ func TestImportCommitProcessesOnlySelectedItemIDs(t *testing.T) {
 func TestImportCommitRejectsEmptyItemSelection(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
-	resp := testutil.PostMultipartFile(
+	resp := testutil.PostMultipartFileWithToken(
 		t,
 		server.URL+"/api/imports/pdf",
 		"file",
 		filepath.Join("..", "testdata", "cmb-statement-sample.pdf"),
+		token,
 	)
 	defer resp.Body.Close()
 
@@ -277,10 +286,11 @@ func TestImportCommitRejectsEmptyItemSelection(t *testing.T) {
 		t.Fatalf("decode batch response: %v", err)
 	}
 
-	commitResp := testutil.PostJSON(
+	commitResp := testutil.PostJSONWithToken(
 		t,
 		server.URL+"/api/imports/"+int64String(batch.ID)+"/commit",
 		`{"itemIds":[]}`,
+		token,
 	)
 	defer commitResp.Body.Close()
 
@@ -292,9 +302,10 @@ func TestImportCommitRejectsEmptyItemSelection(t *testing.T) {
 func TestImportBatchItemCanBeEditedAndDeletedBeforeCommit(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	filePath := filepath.Join("..", "testdata", "cmb-statement-sample.pdf")
-	resp := testutil.PostMultipartFile(t, server.URL+"/api/imports/pdf", "file", filePath)
+	resp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, token)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated {
@@ -313,7 +324,7 @@ func TestImportBatchItemCanBeEditedAndDeletedBeforeCommit(t *testing.T) {
 	expenseRoot, expenseChild := mustFindCategory(t, server.URL, "银行账单支出", "消费", "expense")
 	targetItem := batch.Items[1]
 	updatePayload := `{"entryDate":"2026-03-02","amount":26.5,"summary":"快捷支付","counterparty":"测试商户","categoryId":` + int64String(expenseRoot.ID) + `,"subcategoryId":` + int64String(expenseChild.ID) + `}`
-	updateResp := patchImportItem(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/items/"+int64String(targetItem.ID), updatePayload)
+	updateResp := testutil.PatchJSONWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/items/"+int64String(targetItem.ID), updatePayload, token)
 	defer updateResp.Body.Close()
 
 	if updateResp.StatusCode != http.StatusOK {
@@ -344,7 +355,7 @@ func TestImportBatchItemCanBeEditedAndDeletedBeforeCommit(t *testing.T) {
 		t.Fatal("expected updated item to remain in batch")
 	}
 
-	deleteResp := deleteRequest(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/items/"+int64String(updatedBatch.Items[0].ID))
+	deleteResp := deleteRequest(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/items/"+int64String(updatedBatch.Items[0].ID), token)
 	defer deleteResp.Body.Close()
 	if deleteResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected delete status %d, got %d, body=%s", http.StatusOK, deleteResp.StatusCode, testutil.Body(t, deleteResp))
@@ -362,9 +373,10 @@ func TestImportBatchItemCanBeEditedAndDeletedBeforeCommit(t *testing.T) {
 func TestDraftImportBatchCanBeDeleted(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	filePath := filepath.Join("..", "testdata", "cmb-statement-sample.pdf")
-	resp := testutil.PostMultipartFile(t, server.URL+"/api/imports/pdf", "file", filePath)
+	resp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, token)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated {
@@ -376,13 +388,13 @@ func TestDraftImportBatchCanBeDeleted(t *testing.T) {
 		t.Fatalf("decode draft batch response: %v", err)
 	}
 
-	deleteResp := deleteRequest(t, server.URL+"/api/imports/"+int64String(batch.ID))
+	deleteResp := deleteRequest(t, server.URL+"/api/imports/"+int64String(batch.ID), token)
 	defer deleteResp.Body.Close()
 	if deleteResp.StatusCode != http.StatusNoContent {
 		t.Fatalf("expected delete status %d, got %d, body=%s", http.StatusNoContent, deleteResp.StatusCode, testutil.Body(t, deleteResp))
 	}
 
-	listResp := testutil.Get(t, server.URL+"/api/imports")
+	listResp := testutil.GetWithToken(t, server.URL+"/api/imports", token)
 	defer listResp.Body.Close()
 
 	var batches []importBatchResponse
@@ -393,7 +405,7 @@ func TestDraftImportBatchCanBeDeleted(t *testing.T) {
 		t.Fatalf("expected no batches after deletion, got %d", len(batches))
 	}
 
-	getResp := testutil.Get(t, server.URL+"/api/imports/"+int64String(batch.ID))
+	getResp := testutil.GetWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID), token)
 	defer getResp.Body.Close()
 	if getResp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected get deleted batch status %d, got %d, body=%s", http.StatusNotFound, getResp.StatusCode, testutil.Body(t, getResp))
@@ -403,9 +415,10 @@ func TestDraftImportBatchCanBeDeleted(t *testing.T) {
 func TestCompletedImportBatchCannotBeDeleted(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	filePath := filepath.Join("..", "testdata", "cmb-statement-sample.pdf")
-	resp := testutil.PostMultipartFile(t, server.URL+"/api/imports/pdf", "file", filePath)
+	resp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, token)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated {
@@ -417,19 +430,19 @@ func TestCompletedImportBatchCannotBeDeleted(t *testing.T) {
 		t.Fatalf("decode draft batch response: %v", err)
 	}
 
-	commitResp := testutil.PostJSON(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/commit", "{}")
+	commitResp := testutil.PostJSONWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/commit", "{}", token)
 	defer commitResp.Body.Close()
 	if commitResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected commit status %d, got %d, body=%s", http.StatusOK, commitResp.StatusCode, testutil.Body(t, commitResp))
 	}
 
-	deleteResp := deleteRequest(t, server.URL+"/api/imports/"+int64String(batch.ID))
+	deleteResp := deleteRequest(t, server.URL+"/api/imports/"+int64String(batch.ID), token)
 	defer deleteResp.Body.Close()
 	if deleteResp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected delete status %d, got %d, body=%s", http.StatusConflict, deleteResp.StatusCode, testutil.Body(t, deleteResp))
 	}
 
-	getResp := testutil.Get(t, server.URL+"/api/imports/"+int64String(batch.ID))
+	getResp := testutil.GetWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID), token)
 	defer getResp.Body.Close()
 	if getResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected completed batch to remain accessible, got %d", getResp.StatusCode)
@@ -439,9 +452,10 @@ func TestCompletedImportBatchCannotBeDeleted(t *testing.T) {
 func TestImportBatchItemCategorySelectionAllowsRootOnlyCommit(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	filePath := filepath.Join("..", "testdata", "cmb-statement-sample.pdf")
-	resp := testutil.PostMultipartFile(t, server.URL+"/api/imports/pdf", "file", filePath)
+	resp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, token)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated {
@@ -457,7 +471,7 @@ func TestImportBatchItemCategorySelectionAllowsRootOnlyCommit(t *testing.T) {
 	targetItem := batch.Items[0]
 
 	updatePayload := `{"categoryId":` + int64String(transferRoot.ID) + `}`
-	updateResp := patchImportItem(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/items/"+int64String(targetItem.ID), updatePayload)
+	updateResp := testutil.PatchJSONWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/items/"+int64String(targetItem.ID), updatePayload, token)
 	defer updateResp.Body.Close()
 
 	if updateResp.StatusCode != http.StatusOK {
@@ -484,14 +498,14 @@ func TestImportBatchItemCategorySelectionAllowsRootOnlyCommit(t *testing.T) {
 		}
 	}
 
-	commitResp := testutil.PostJSON(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/commit", "{}")
+	commitResp := testutil.PostJSONWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/commit", "{}", token)
 	defer commitResp.Body.Close()
 
 	if commitResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected commit status %d, got %d, body=%s", http.StatusOK, commitResp.StatusCode, testutil.Body(t, commitResp))
 	}
 
-	listResp := testutil.Get(t, server.URL+"/api/transactions")
+	listResp := testutil.GetWithToken(t, server.URL+"/api/transactions", token)
 	defer listResp.Body.Close()
 
 	var transactions []domain.Transaction
@@ -524,9 +538,10 @@ func TestImportBatchItemCategorySelectionAllowsRootOnlyCommit(t *testing.T) {
 func TestImportPDFSkipsDuplicatesOnSecondCommit(t *testing.T) {
 	server := testutil.NewServer(t)
 	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
 
 	filePath := filepath.Join("..", "testdata", "cmb-statement-sample.pdf")
-	firstResp := testutil.PostMultipartFile(t, server.URL+"/api/imports/pdf", "file", filePath)
+	firstResp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, token)
 	defer firstResp.Body.Close()
 
 	if firstResp.StatusCode != http.StatusCreated {
@@ -538,13 +553,13 @@ func TestImportPDFSkipsDuplicatesOnSecondCommit(t *testing.T) {
 		t.Fatalf("decode first draft batch response: %v", err)
 	}
 
-	firstCommitResp := testutil.PostJSON(t, server.URL+"/api/imports/"+int64String(firstBatch.ID)+"/commit", "{}")
+	firstCommitResp := testutil.PostJSONWithToken(t, server.URL+"/api/imports/"+int64String(firstBatch.ID)+"/commit", "{}", token)
 	defer firstCommitResp.Body.Close()
 	if firstCommitResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected first commit status %d, got %d", http.StatusOK, firstCommitResp.StatusCode)
 	}
 
-	secondResp := testutil.PostMultipartFile(t, server.URL+"/api/imports/pdf", "file", filePath)
+	secondResp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, token)
 	defer secondResp.Body.Close()
 
 	if secondResp.StatusCode != http.StatusCreated {
@@ -556,7 +571,7 @@ func TestImportPDFSkipsDuplicatesOnSecondCommit(t *testing.T) {
 		t.Fatalf("decode second batch response: %v", err)
 	}
 
-	secondCommitResp := testutil.PostJSON(t, server.URL+"/api/imports/"+int64String(secondBatch.ID)+"/commit", "{}")
+	secondCommitResp := testutil.PostJSONWithToken(t, server.URL+"/api/imports/"+int64String(secondBatch.ID)+"/commit", "{}", token)
 	defer secondCommitResp.Body.Close()
 	if secondCommitResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected second commit status %d, got %d", http.StatusOK, secondCommitResp.StatusCode)
@@ -571,7 +586,7 @@ func TestImportPDFSkipsDuplicatesOnSecondCommit(t *testing.T) {
 		t.Fatal("expected duplicate items to be skipped on second commit")
 	}
 
-	listResp := testutil.Get(t, server.URL+"/api/transactions")
+	listResp := testutil.GetWithToken(t, server.URL+"/api/transactions", token)
 	defer listResp.Body.Close()
 
 	var transactions []domain.Transaction
@@ -584,30 +599,59 @@ func TestImportPDFSkipsDuplicatesOnSecondCommit(t *testing.T) {
 	}
 }
 
-func patchImportItem(t *testing.T, url string, payload string) *http.Response {
-	t.Helper()
+func TestImportBatchesAreScopedToAuthenticatedUser(t *testing.T) {
+	server := testutil.NewServer(t)
+	defer server.Close()
+	firstToken := testutil.RegisterAndTokenForEmail(t, server.URL, "import-first@example.com")
+	secondToken := testutil.RegisterAndTokenForEmail(t, server.URL, "import-second@example.com")
 
-	req, err := http.NewRequest(http.MethodPatch, url, bytes.NewBufferString(payload))
-	if err != nil {
-		t.Fatalf("build patch request: %v", err)
+	filePath := filepath.Join("..", "testdata", "cmb-statement-sample.pdf")
+	resp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, firstToken)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected draft upload status %d, got %d", http.StatusCreated, resp.StatusCode)
 	}
-	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("patch import item %s: %v", url, err)
+	var batch importBatchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&batch); err != nil {
+		t.Fatalf("decode draft batch response: %v", err)
 	}
 
-	return resp
+	firstListResp := testutil.GetWithToken(t, server.URL+"/api/imports", firstToken)
+	defer firstListResp.Body.Close()
+	var firstBatches []importBatchResponse
+	if err := json.NewDecoder(firstListResp.Body).Decode(&firstBatches); err != nil {
+		t.Fatalf("decode first user batches: %v", err)
+	}
+	if len(firstBatches) != 1 {
+		t.Fatalf("expected first user to see 1 batch, got %d", len(firstBatches))
+	}
+
+	secondListResp := testutil.GetWithToken(t, server.URL+"/api/imports", secondToken)
+	defer secondListResp.Body.Close()
+	var secondBatches []importBatchResponse
+	if err := json.NewDecoder(secondListResp.Body).Decode(&secondBatches); err != nil {
+		t.Fatalf("decode second user batches: %v", err)
+	}
+	if len(secondBatches) != 0 {
+		t.Fatalf("expected second user to see 0 batches, got %d", len(secondBatches))
+	}
+
+	crossUserGetResp := testutil.GetWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID), secondToken)
+	defer crossUserGetResp.Body.Close()
+	if crossUserGetResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected cross-user batch lookup status %d, got %d", http.StatusNotFound, crossUserGetResp.StatusCode)
+	}
 }
 
-func deleteRequest(t *testing.T, url string) *http.Response {
+func deleteRequest(t *testing.T, url string, token string) *http.Response {
 	t.Helper()
 
 	req, err := http.NewRequest(http.MethodDelete, url, nil)
 	if err != nil {
 		t.Fatalf("build delete request: %v", err)
 	}
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

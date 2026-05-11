@@ -14,18 +14,28 @@ import (
 )
 
 type TransactionHandler struct {
-	service *service.TransactionService
+	service     *service.TransactionService
+	authService *service.AuthService
 }
 
 func NewTransactionHandler(db *sql.DB) *TransactionHandler {
 	repo := sqlite.NewTransactionRepository(db)
-	return &TransactionHandler{service: service.NewTransactionService(repo)}
+	return &TransactionHandler{
+		service:     service.NewTransactionService(repo),
+		authService: service.NewAuthService(sqlite.NewAuthRepository(db)),
+	}
 }
 
 func (h *TransactionHandler) HandleCollection(w http.ResponseWriter, r *http.Request) {
+	userID, err := requireCurrentUser(r, h.authService)
+	if err != nil {
+		respond.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	switch r.Method {
 	case http.MethodGet:
-		transactions, err := h.service.List(r.Context(), r.URL.Query().Get("type"))
+		transactions, err := h.service.List(r.Context(), userID, r.URL.Query().Get("type"))
 		if err != nil {
 			respond.Error(w, http.StatusInternalServerError, err.Error())
 			return
@@ -38,7 +48,7 @@ func (h *TransactionHandler) HandleCollection(w http.ResponseWriter, r *http.Req
 			return
 		}
 
-		transaction, err := h.service.Create(r.Context(), input)
+		transaction, err := h.service.Create(r.Context(), userID, input)
 		if err != nil {
 			respond.Error(w, http.StatusBadRequest, err.Error())
 			return
@@ -51,6 +61,12 @@ func (h *TransactionHandler) HandleCollection(w http.ResponseWriter, r *http.Req
 }
 
 func (h *TransactionHandler) HandleItem(w http.ResponseWriter, r *http.Request) {
+	userID, authErr := requireCurrentUser(r, h.authService)
+	if authErr != nil {
+		respond.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	id, err := parseID(r.URL.Path, "/api/transactions/")
 	if err != nil {
 		respond.Error(w, http.StatusBadRequest, "invalid transaction id")
@@ -59,7 +75,7 @@ func (h *TransactionHandler) HandleItem(w http.ResponseWriter, r *http.Request) 
 
 	switch r.Method {
 	case http.MethodGet:
-		transaction, err := h.service.Get(r.Context(), id)
+		transaction, err := h.service.Get(r.Context(), userID, id)
 		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, sql.ErrNoRows) {
@@ -76,7 +92,7 @@ func (h *TransactionHandler) HandleItem(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
-		transaction, err := h.service.Update(r.Context(), id, input)
+		transaction, err := h.service.Update(r.Context(), userID, id, input)
 		if err != nil {
 			respond.Error(w, http.StatusBadRequest, err.Error())
 			return
@@ -84,8 +100,12 @@ func (h *TransactionHandler) HandleItem(w http.ResponseWriter, r *http.Request) 
 
 		respond.JSON(w, http.StatusOK, transaction)
 	case http.MethodDelete:
-		if err := h.service.Delete(r.Context(), id); err != nil {
-			respond.Error(w, http.StatusInternalServerError, err.Error())
+		if err := h.service.Delete(r.Context(), userID, id); err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, sql.ErrNoRows) {
+				status = http.StatusNotFound
+			}
+			respond.Error(w, status, err.Error())
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

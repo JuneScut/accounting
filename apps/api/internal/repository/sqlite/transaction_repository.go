@@ -18,13 +18,13 @@ func NewTransactionRepository(db *sql.DB) *TransactionRepository {
 	return &TransactionRepository{db: db}
 }
 
-func (r *TransactionRepository) List(ctx context.Context, txType string) ([]domain.Transaction, error) {
+func (r *TransactionRepository) List(ctx context.Context, userID int64, txType string) ([]domain.Transaction, error) {
 	query := `
-		SELECT id, amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status
+		SELECT id, user_id, amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status
 		FROM transactions
 	`
-	var args []any
-	query += ` WHERE status != 'reversed'`
+	args := []any{userID}
+	query += ` WHERE user_id = ? AND status != 'reversed'`
 	if txType != "" {
 		query += ` AND type = ?`
 		args = append(args, txType)
@@ -42,7 +42,7 @@ func (r *TransactionRepository) List(ctx context.Context, txType string) ([]doma
 		var tx domain.Transaction
 		var subcategoryID sql.NullInt64
 		var occurredAt string
-		if err := rows.Scan(&tx.ID, &tx.Amount, &tx.Type, &tx.CategoryID, &subcategoryID, &occurredAt, &tx.Note, &tx.Merchant, &tx.Source, &tx.Status); err != nil {
+		if err := rows.Scan(&tx.ID, &tx.UserID, &tx.Amount, &tx.Type, &tx.CategoryID, &subcategoryID, &occurredAt, &tx.Note, &tx.Merchant, &tx.Source, &tx.Status); err != nil {
 			return nil, err
 		}
 		if subcategoryID.Valid {
@@ -63,9 +63,9 @@ func (r *TransactionRepository) Create(ctx context.Context, tx domain.Transactio
 		tx.Status = "confirmed"
 	}
 	result, err := r.db.ExecContext(ctx, `
-		INSERT INTO transactions (amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, tx.Amount, tx.Type, tx.CategoryID, tx.SubcategoryID, tx.OccurredAt.Format(time.RFC3339), tx.Note, tx.Merchant, tx.Source, tx.Status)
+		INSERT INTO transactions (user_id, amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, tx.UserID, tx.Amount, tx.Type, tx.CategoryID, tx.SubcategoryID, tx.OccurredAt.Format(time.RFC3339), tx.Note, tx.Merchant, tx.Source, tx.Status)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -79,15 +79,15 @@ func (r *TransactionRepository) Create(ctx context.Context, tx domain.Transactio
 	return tx, nil
 }
 
-func (r *TransactionRepository) Get(ctx context.Context, id int64) (domain.Transaction, error) {
+func (r *TransactionRepository) Get(ctx context.Context, userID int64, id int64) (domain.Transaction, error) {
 	var tx domain.Transaction
 	var subcategoryID sql.NullInt64
 	var occurredAt string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT id, amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status
+		SELECT id, user_id, amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status
 		FROM transactions
-		WHERE id = ?
-	`, id).Scan(&tx.ID, &tx.Amount, &tx.Type, &tx.CategoryID, &subcategoryID, &occurredAt, &tx.Note, &tx.Merchant, &tx.Source, &tx.Status)
+		WHERE id = ? AND user_id = ?
+	`, id, userID).Scan(&tx.ID, &tx.UserID, &tx.Amount, &tx.Type, &tx.CategoryID, &subcategoryID, &occurredAt, &tx.Note, &tx.Merchant, &tx.Source, &tx.Status)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -102,44 +102,72 @@ func (r *TransactionRepository) Get(ctx context.Context, id int64) (domain.Trans
 	return tx, nil
 }
 
-func (r *TransactionRepository) Update(ctx context.Context, id int64, tx domain.Transaction) (domain.Transaction, error) {
+func (r *TransactionRepository) Update(ctx context.Context, userID int64, id int64, tx domain.Transaction) (domain.Transaction, error) {
 	if tx.Status == "" {
 		tx.Status = "confirmed"
 	}
-	_, err := r.db.ExecContext(ctx, `
+	result, err := r.db.ExecContext(ctx, `
 		UPDATE transactions
 		SET amount = ?, type = ?, category_id = ?, subcategory_id = ?, occurred_at = ?, note = ?, merchant = ?, source = ?, status = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?
-	`, tx.Amount, tx.Type, tx.CategoryID, tx.SubcategoryID, tx.OccurredAt.Format(time.RFC3339), tx.Note, tx.Merchant, tx.Source, tx.Status, id)
+		WHERE id = ? AND user_id = ?
+	`, tx.Amount, tx.Type, tx.CategoryID, tx.SubcategoryID, tx.OccurredAt.Format(time.RFC3339), tx.Note, tx.Merchant, tx.Source, tx.Status, id, userID)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	if rowsAffected == 0 {
+		return domain.Transaction{}, sql.ErrNoRows
+	}
 
 	tx.ID = id
+	tx.UserID = userID
 	return tx, nil
 }
 
-func (r *TransactionRepository) Delete(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM transactions WHERE id = ?`, id)
-	return err
+func (r *TransactionRepository) Delete(ctx context.Context, userID int64, id int64) error {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM transactions WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
-func (r *TransactionRepository) SetStatus(ctx context.Context, id int64, status string) error {
-	_, err := r.db.ExecContext(ctx, `
+func (r *TransactionRepository) SetStatus(ctx context.Context, userID int64, id int64, status string) error {
+	result, err := r.db.ExecContext(ctx, `
 		UPDATE transactions
 		SET status = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?
-	`, status, id)
-	return err
+		WHERE id = ? AND user_id = ?
+	`, status, id, userID)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
-func (r *TransactionRepository) FindRefundMatch(ctx context.Context, amount float64, occurredAt time.Time, candidates ...string) (domain.Transaction, error) {
+func (r *TransactionRepository) FindRefundMatch(ctx context.Context, userID int64, amount float64, occurredAt time.Time, candidates ...string) (domain.Transaction, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status
+		SELECT id, user_id, amount, type, category_id, subcategory_id, occurred_at, note, merchant, source, status
 		FROM transactions
-		WHERE type = 'expense' AND status = 'confirmed' AND amount = ? AND occurred_at <= ?
+		WHERE user_id = ? AND type = 'expense' AND status = 'confirmed' AND amount = ? AND occurred_at <= ?
 		ORDER BY occurred_at DESC, id DESC
-	`, amount, occurredAt.Format(time.RFC3339))
+	`, userID, amount, occurredAt.Format(time.RFC3339))
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -180,7 +208,7 @@ func scanTransaction(scanner interface{ Scan(dest ...any) error }) (domain.Trans
 	var tx domain.Transaction
 	var subcategoryID sql.NullInt64
 	var occurredAt string
-	if err := scanner.Scan(&tx.ID, &tx.Amount, &tx.Type, &tx.CategoryID, &subcategoryID, &occurredAt, &tx.Note, &tx.Merchant, &tx.Source, &tx.Status); err != nil {
+	if err := scanner.Scan(&tx.ID, &tx.UserID, &tx.Amount, &tx.Type, &tx.CategoryID, &subcategoryID, &occurredAt, &tx.Note, &tx.Merchant, &tx.Source, &tx.Status); err != nil {
 		return domain.Transaction{}, err
 	}
 	if subcategoryID.Valid {

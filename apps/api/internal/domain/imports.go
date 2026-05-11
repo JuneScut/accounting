@@ -4,6 +4,7 @@ import "time"
 
 type ImportBatch struct {
 	ID                           int64             `json:"id"`
+	UserID                       int64             `json:"userId,omitempty"`
 	FileName                     string            `json:"fileName"`
 	Bank                         string            `json:"bank"`
 	AccountMask                  string            `json:"accountMask"`

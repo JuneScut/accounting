@@ -4,6 +4,7 @@ import "time"
 
 type Transaction struct {
 	ID            int64     `json:"id"`
+	UserID        int64     `json:"userId,omitempty"`
 	Amount        float64   `json:"amount"`
 	Type          string    `json:"type"`
 	CategoryID    int64     `json:"categoryId"`
@@ -20,7 +21,7 @@ func (t Transaction) ValidType() bool {
 }
 
 func (t Transaction) ValidSource() bool {
-	return t.Source == "manual" || t.Source == "pdf_import"
+	return t.Source == "manual" || t.Source == "pdf_import" || t.Source == "wechat_import"
 }
 
 func (t Transaction) ValidStatus() bool {

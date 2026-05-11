@@ -63,6 +63,133 @@ button {
   position: relative;
 }
 
+.auth-checking-state {
+  width: min(100%, 430px);
+  min-height: 100dvh;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.auth-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+}
+
+.auth-panel {
+  width: min(100%, 398px);
+  padding: 28px 24px 24px;
+  border-radius: 30px;
+  border: 1px solid var(--line);
+  background: var(--surface-glass);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(14px);
+}
+
+.auth-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.auth-brand-mark {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffd36b, #f0be43);
+  color: #fff;
+  box-shadow: 0 12px 20px rgba(216, 176, 78, 0.28);
+}
+
+.auth-panel h1 {
+  margin: 8px 0 10px;
+  font-family: var(--font-serif);
+  font-size: 40px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.auth-subtitle {
+  margin: 0;
+  color: var(--ink-soft);
+  line-height: 1.7;
+}
+
+.auth-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+}
+
+.auth-form label {
+  display: grid;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.auth-form input {
+  width: 100%;
+  min-height: 52px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  padding: 0 14px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.auth-form input:focus {
+  outline: 3px solid rgba(91, 141, 239, 0.18);
+  border-color: rgba(91, 141, 239, 0.42);
+}
+
+.auth-error {
+  margin: 0;
+  color: #bf5a4d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.auth-submit-button {
+  min-height: 54px;
+  border: 0;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #5b8def, #4474d6);
+  color: #fff;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.auth-submit-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.auth-switch-row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 18px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.auth-switch-row a {
+  color: var(--accent-blue);
+  font-weight: 800;
+}
+
 .page-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

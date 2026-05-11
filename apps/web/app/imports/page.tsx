@@ -1,13 +1,25 @@
 import React from "react";
+import { cookies } from "next/headers";
 
+import { AuthGate } from "../../components/auth/auth-gate";
 import { ImportsPageClient } from "../../components/imports/imports-page-client";
 import { getCategoriesRequest, getImportBatchRequest, getImportBatchesRequest } from "../../lib/api";
+import { AUTH_TOKEN_COOKIE_NAME } from "../../lib/auth";
 
 export const dynamic = "force-dynamic";
 
+async function getAuthTokenFromCookies() {
+  try {
+    return (await cookies()).get(AUTH_TOKEN_COOKIE_NAME)?.value;
+  } catch {
+    return undefined;
+  }
+}
+
 export default async function ImportsPage() {
+  const authToken = await getAuthTokenFromCookies();
   const [batchesResult, categoriesResult] = await Promise.allSettled([
-    getImportBatchesRequest(),
+    getImportBatchesRequest(authToken),
     getCategoriesRequest(),
   ]);
   const batches =
@@ -22,7 +34,7 @@ export default async function ImportsPage() {
   const firstBatch = batches[0];
   const selectedBatchResult =
     firstBatch && !firstBatch.items?.length
-      ? await Promise.allSettled([getImportBatchRequest(firstBatch.id)])
+      ? await Promise.allSettled([getImportBatchRequest(firstBatch.id, authToken)])
       : null;
   const selectedBatch =
     selectedBatchResult?.[0]?.status === "fulfilled"
@@ -30,10 +42,12 @@ export default async function ImportsPage() {
       : firstBatch ?? null;
 
   return (
-    <ImportsPageClient
-      initialBatches={batches}
-      initialSelectedBatch={selectedBatch}
-      categories={categories}
-    />
+    <AuthGate>
+      <ImportsPageClient
+        initialBatches={batches}
+        initialSelectedBatch={selectedBatch}
+        categories={categories}
+      />
+    </AuthGate>
   );
 }

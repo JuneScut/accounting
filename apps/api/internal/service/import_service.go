@@ -33,17 +33,17 @@ func NewImportService(db *sql.DB) *ImportService {
 	}
 }
 
-func (s *ImportService) ImportCMBPDF(ctx context.Context, header *multipart.FileHeader, file multipart.File) (domain.ImportBatch, error) {
+func (s *ImportService) ImportCMBPDF(ctx context.Context, userID int64, header *multipart.FileHeader, file multipart.File) (domain.ImportBatch, error) {
 	if header == nil || file == nil {
 		return domain.ImportBatch{}, errors.New("missing uploaded file")
 	}
 	if !strings.HasSuffix(strings.ToLower(header.Filename), ".pdf") {
 		return domain.ImportBatch{}, errors.New("only pdf files are supported")
 	}
-	return s.ImportStatementFile(ctx, header, file)
+	return s.ImportStatementFile(ctx, userID, header, file)
 }
 
-func (s *ImportService) ImportStatementFile(ctx context.Context, header *multipart.FileHeader, file multipart.File) (domain.ImportBatch, error) {
+func (s *ImportService) ImportStatementFile(ctx context.Context, userID int64, header *multipart.FileHeader, file multipart.File) (domain.ImportBatch, error) {
 	if header == nil || file == nil {
 		return domain.ImportBatch{}, errors.New("missing uploaded file")
 	}
@@ -65,7 +65,7 @@ func (s *ImportService) ImportStatementFile(ctx context.Context, header *multipa
 		return domain.ImportBatch{}, err
 	}
 
-	return s.importParsedStatement(ctx, filepath.Base(header.Filename), statement)
+	return s.importParsedStatement(ctx, userID, filepath.Base(header.Filename), statement)
 }
 
 func parseCMBUpload(file multipart.File) (parsedImportStatement, error) {
@@ -155,13 +155,14 @@ func writeUploadToTemp(file multipart.File, pattern string) (*os.File, error) {
 	return tempFile, nil
 }
 
-func (s *ImportService) importParsedStatement(ctx context.Context, fileName string, statement parsedImportStatement) (domain.ImportBatch, error) {
+func (s *ImportService) importParsedStatement(ctx context.Context, userID int64, fileName string, statement parsedImportStatement) (domain.ImportBatch, error) {
 	categoryLookup, err := s.loadImportCategories(ctx)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
 
 	batch, err := s.importRepo.CreateBatch(ctx, domain.ImportBatch{
+		UserID:      userID,
 		FileName:    fileName,
 		Bank:        statement.Bank,
 		AccountMask: statement.AccountMask,
@@ -174,7 +175,7 @@ func (s *ImportService) importParsedStatement(ctx context.Context, fileName stri
 	}
 
 	for _, item := range statement.Items {
-		batchItem, counters, err := s.previewStatementItem(ctx, batch.ID, item, categoryLookup)
+		batchItem, counters, err := s.previewStatementItem(ctx, userID, batch.ID, item, categoryLookup)
 		if err != nil {
 			return domain.ImportBatch{}, err
 		}
@@ -193,24 +194,24 @@ func (s *ImportService) importParsedStatement(ctx context.Context, fileName stri
 		return domain.ImportBatch{}, err
 	}
 
-	return s.importRepo.GetBatch(ctx, batch.ID)
+	return s.importRepo.GetBatch(ctx, userID, batch.ID)
 }
 
-func (s *ImportService) ListBatches(ctx context.Context) ([]domain.ImportBatch, error) {
-	return s.importRepo.ListBatches(ctx)
+func (s *ImportService) ListBatches(ctx context.Context, userID int64) ([]domain.ImportBatch, error) {
+	return s.importRepo.ListBatches(ctx, userID)
 }
 
-func (s *ImportService) GetBatch(ctx context.Context, id int64) (domain.ImportBatch, error) {
-	batch, err := s.importRepo.GetBatch(ctx, id)
+func (s *ImportService) GetBatch(ctx context.Context, userID int64, id int64) (domain.ImportBatch, error) {
+	batch, err := s.importRepo.GetBatch(ctx, userID, id)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
 
-	return s.normalizeDraftBatchSelections(ctx, batch)
+	return s.normalizeDraftBatchSelections(ctx, userID, batch)
 }
 
-func (s *ImportService) DeleteBatch(ctx context.Context, batchID int64) error {
-	batch, err := s.GetBatch(ctx, batchID)
+func (s *ImportService) DeleteBatch(ctx context.Context, userID int64, batchID int64) error {
+	batch, err := s.GetBatch(ctx, userID, batchID)
 	if err != nil {
 		return err
 	}
@@ -218,11 +219,11 @@ func (s *ImportService) DeleteBatch(ctx context.Context, batchID int64) error {
 		return errors.New("only draft batches can be deleted")
 	}
 
-	return s.importRepo.DeleteBatch(ctx, batchID)
+	return s.importRepo.DeleteBatch(ctx, userID, batchID)
 }
 
-func (s *ImportService) UpdateBatchItem(ctx context.Context, batchID int64, itemID int64, input domain.ImportBatchItem) (domain.ImportBatch, error) {
-	batch, err := s.GetBatch(ctx, batchID)
+func (s *ImportService) UpdateBatchItem(ctx context.Context, userID int64, batchID int64, itemID int64, input domain.ImportBatchItem) (domain.ImportBatch, error) {
+	batch, err := s.GetBatch(ctx, userID, batchID)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
@@ -270,11 +271,11 @@ func (s *ImportService) UpdateBatchItem(ctx context.Context, batchID int64, item
 		return domain.ImportBatch{}, err
 	}
 
-	return s.refreshDraftBatch(ctx, batchID)
+	return s.refreshDraftBatch(ctx, userID, batchID)
 }
 
-func (s *ImportService) DeleteBatchItem(ctx context.Context, batchID int64, itemID int64) (domain.ImportBatch, error) {
-	batch, err := s.GetBatch(ctx, batchID)
+func (s *ImportService) DeleteBatchItem(ctx context.Context, userID int64, batchID int64, itemID int64) (domain.ImportBatch, error) {
+	batch, err := s.GetBatch(ctx, userID, batchID)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
@@ -286,11 +287,11 @@ func (s *ImportService) DeleteBatchItem(ctx context.Context, batchID int64, item
 		return domain.ImportBatch{}, err
 	}
 
-	return s.refreshDraftBatch(ctx, batchID)
+	return s.refreshDraftBatch(ctx, userID, batchID)
 }
 
-func (s *ImportService) CommitBatch(ctx context.Context, batchID int64, itemIDs []int64) (domain.ImportBatch, error) {
-	batch, err := s.GetBatch(ctx, batchID)
+func (s *ImportService) CommitBatch(ctx context.Context, userID int64, batchID int64, itemIDs []int64) (domain.ImportBatch, error) {
+	batch, err := s.GetBatch(ctx, userID, batchID)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
@@ -317,7 +318,7 @@ func (s *ImportService) CommitBatch(ctx context.Context, batchID int64, itemIDs 
 			continue
 		}
 
-		updatedItem, counters, itemErr := s.commitBatchItem(ctx, batch.Bank, item, categoryLookup, categoriesByID)
+		updatedItem, counters, itemErr := s.commitBatchItem(ctx, userID, batch.Bank, item, categoryLookup, categoriesByID)
 		if itemErr != nil {
 			return domain.ImportBatch{}, itemErr
 		}
@@ -328,7 +329,7 @@ func (s *ImportService) CommitBatch(ctx context.Context, batchID int64, itemIDs 
 		_ = counters
 	}
 
-	refreshedBatch, err := s.importRepo.GetBatch(ctx, batchID)
+	refreshedBatch, err := s.importRepo.GetBatch(ctx, userID, batchID)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
@@ -344,7 +345,7 @@ func (s *ImportService) CommitBatch(ctx context.Context, batchID int64, itemIDs 
 		return domain.ImportBatch{}, err
 	}
 
-	return s.importRepo.GetBatch(ctx, batchID)
+	return s.importRepo.GetBatch(ctx, userID, batchID)
 }
 
 func normalizeSelectedItemIDs(items []domain.ImportBatchItem, itemIDs []int64) (map[int64]bool, error) {
@@ -443,7 +444,7 @@ type parsedImportItem struct {
 	Fingerprint   string
 }
 
-func (s *ImportService) previewStatementItem(ctx context.Context, batchID int64, item parsedImportItem, categoryLookup map[string]domain.Category) (domain.ImportBatchItem, importCounters, error) {
+func (s *ImportService) previewStatementItem(ctx context.Context, userID int64, batchID int64, item parsedImportItem, categoryLookup map[string]domain.Category) (domain.ImportBatchItem, importCounters, error) {
 	batchItem := domain.ImportBatchItem{
 		BatchID:      batchID,
 		Sequence:     item.Sequence,
@@ -454,18 +455,18 @@ func (s *ImportService) previewStatementItem(ctx context.Context, batchID int64,
 	}
 
 	target, ok := resolveDefaultCategoryTarget(item, categoryLookup)
-	return s.previewItemWithTarget(ctx, batchItem, item, target, ok, false)
+	return s.previewItemWithTarget(ctx, userID, batchItem, item, target, ok, false)
 }
 
-func (s *ImportService) processRefundItem(ctx context.Context, batchItem domain.ImportBatchItem, item parsedImportItem, target categoryTargets) (domain.ImportBatchItem, importCounters, error) {
+func (s *ImportService) processRefundItem(ctx context.Context, userID int64, batchItem domain.ImportBatchItem, item parsedImportItem, target categoryTargets) (domain.ImportBatchItem, importCounters, error) {
 	occurredAt, err := time.Parse(time.RFC3339, item.Date+"T00:00:00Z")
 	if err != nil {
 		return domain.ImportBatchItem{}, importCounters{}, err
 	}
 
-	match, err := s.transactionRepo.FindRefundMatch(ctx, abs(item.Amount), occurredAt, item.Counterparty, item.Summary)
+	match, err := s.transactionRepo.FindRefundMatch(ctx, userID, abs(item.Amount), occurredAt, item.Counterparty, item.Summary)
 	if err == nil {
-		if updateErr := s.transactionRepo.SetStatus(ctx, match.ID, "reversed"); updateErr != nil {
+		if updateErr := s.transactionRepo.SetStatus(ctx, userID, match.ID, "reversed"); updateErr != nil {
 			return domain.ImportBatchItem{}, importCounters{}, updateErr
 		}
 		batchItem.Status = "matched_refund_reversal"
@@ -476,7 +477,7 @@ func (s *ImportService) processRefundItem(ctx context.Context, batchItem domain.
 		return domain.ImportBatchItem{}, importCounters{}, err
 	}
 
-	transactionID, createErr := s.createImportedTransaction(ctx, item, target, "confirmed", "refund")
+	transactionID, createErr := s.createImportedTransaction(ctx, userID, item, target, "confirmed", "refund")
 	if createErr != nil {
 		return domain.ImportBatchItem{}, importCounters{}, createErr
 	}
@@ -485,8 +486,8 @@ func (s *ImportService) processRefundItem(ctx context.Context, batchItem domain.
 	return batchItem, importCounters{importedUnmatchedRefund: 1}, nil
 }
 
-func (s *ImportService) refreshDraftBatch(ctx context.Context, batchID int64) (domain.ImportBatch, error) {
-	batch, err := s.GetBatch(ctx, batchID)
+func (s *ImportService) refreshDraftBatch(ctx context.Context, userID int64, batchID int64) (domain.ImportBatch, error) {
+	batch, err := s.GetBatch(ctx, userID, batchID)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
@@ -509,7 +510,7 @@ func (s *ImportService) refreshDraftBatch(ctx context.Context, batchID int64) (d
 	batch.ImportedUnmatchedRefundCount = 0
 
 	for _, existingItem := range batch.Items {
-		item, counters, itemErr := s.previewBatchItem(ctx, batch.Bank, existingItem, categoryLookup, categoriesByID)
+		item, counters, itemErr := s.previewBatchItem(ctx, userID, batch.Bank, existingItem, categoryLookup, categoriesByID)
 		if itemErr != nil {
 			return domain.ImportBatch{}, itemErr
 		}
@@ -525,10 +526,10 @@ func (s *ImportService) refreshDraftBatch(ctx context.Context, batchID int64) (d
 		return domain.ImportBatch{}, err
 	}
 
-	return s.importRepo.GetBatch(ctx, batchID)
+	return s.importRepo.GetBatch(ctx, userID, batchID)
 }
 
-func (s *ImportService) normalizeDraftBatchSelections(ctx context.Context, batch domain.ImportBatch) (domain.ImportBatch, error) {
+func (s *ImportService) normalizeDraftBatchSelections(ctx context.Context, userID int64, batch domain.ImportBatch) (domain.ImportBatch, error) {
 	if batch.Status != "draft" || len(batch.Items) == 0 {
 		return batch, nil
 	}
@@ -556,7 +557,7 @@ func (s *ImportService) normalizeDraftBatchSelections(ctx context.Context, batch
 		return batch, nil
 	}
 
-	return s.importRepo.GetBatch(ctx, batch.ID)
+	return s.importRepo.GetBatch(ctx, userID, batch.ID)
 }
 
 func normalizeLegacyRootOnlyCategorySelection(item domain.ImportBatchItem, categoriesByID map[int64]domain.Category) (domain.ImportBatchItem, bool) {
@@ -580,6 +581,7 @@ func normalizeLegacyRootOnlyCategorySelection(item domain.ImportBatchItem, categ
 
 func (s *ImportService) previewBatchItem(
 	ctx context.Context,
+	userID int64,
 	bank string,
 	item domain.ImportBatchItem,
 	categoryLookup map[string]domain.Category,
@@ -599,11 +601,12 @@ func (s *ImportService) previewBatchItem(
 	if err != nil {
 		return domain.ImportBatchItem{}, importCounters{}, err
 	}
-	return s.previewItemWithTarget(ctx, item, statementItem, target, ok, item.CategoryID != nil)
+	return s.previewItemWithTarget(ctx, userID, item, statementItem, target, ok, item.CategoryID != nil)
 }
 
 func (s *ImportService) commitBatchItem(
 	ctx context.Context,
+	userID int64,
 	bank string,
 	item domain.ImportBatchItem,
 	categoryLookup map[string]domain.Category,
@@ -635,7 +638,7 @@ func (s *ImportService) commitBatchItem(
 		return item, importCounters{skippedWealth: 1}, nil
 	}
 
-	isDuplicate, err := s.importRepo.FingerprintExists(ctx, fingerprint)
+	isDuplicate, err := s.importRepo.FingerprintExists(ctx, userID, fingerprint)
 	if err != nil {
 		return domain.ImportBatchItem{}, importCounters{}, err
 	}
@@ -655,7 +658,7 @@ func (s *ImportService) commitBatchItem(
 	item.SubcategoryID = int64Ptr(target.subcategoryID)
 
 	if target.transactionType == "refund" {
-		processed, counters, refundErr := s.processRefundItem(ctx, item, statementItem, target)
+		processed, counters, refundErr := s.processRefundItem(ctx, userID, item, statementItem, target)
 		if refundErr != nil {
 			return domain.ImportBatchItem{}, importCounters{}, refundErr
 		}
@@ -664,7 +667,7 @@ func (s *ImportService) commitBatchItem(
 		return processed, counters, nil
 	}
 
-	transactionID, err := s.createImportedTransaction(ctx, statementItem, target, "confirmed", target.transactionType)
+	transactionID, err := s.createImportedTransaction(ctx, userID, statementItem, target, "confirmed", target.transactionType)
 	if err != nil {
 		return domain.ImportBatchItem{}, importCounters{}, err
 	}
@@ -673,7 +676,7 @@ func (s *ImportService) commitBatchItem(
 	return item, importCounters{imported: 1}, nil
 }
 
-func (s *ImportService) createImportedTransaction(ctx context.Context, item parsedImportItem, target categoryTargets, status string, txType string) (int64, error) {
+func (s *ImportService) createImportedTransaction(ctx context.Context, userID int64, item parsedImportItem, target categoryTargets, status string, txType string) (int64, error) {
 	occurredAt, err := time.Parse(time.RFC3339, item.Date+"T00:00:00Z")
 	if err != nil {
 		return 0, err
@@ -685,6 +688,7 @@ func (s *ImportService) createImportedTransaction(ctx context.Context, item pars
 	}
 
 	tx, err := s.transactionRepo.Create(ctx, domain.Transaction{
+		UserID:        userID,
 		Amount:        abs(item.Amount),
 		Type:          txType,
 		CategoryID:    target.categoryID,
@@ -738,6 +742,7 @@ func (s *ImportService) loadCategoryLookup(ctx context.Context) (map[int64]domai
 
 func (s *ImportService) previewItemWithTarget(
 	ctx context.Context,
+	userID int64,
 	batchItem domain.ImportBatchItem,
 	statementItem parsedImportItem,
 	target categoryTargets,
@@ -763,7 +768,7 @@ func (s *ImportService) previewItemWithTarget(
 		return batchItem, importCounters{skippedWealth: 1}, nil
 	}
 
-	isDuplicate, err := s.importRepo.FingerprintExists(ctx, fingerprint)
+	isDuplicate, err := s.importRepo.FingerprintExists(ctx, userID, fingerprint)
 	if err != nil {
 		return domain.ImportBatchItem{}, importCounters{}, err
 	}
