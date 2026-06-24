@@ -366,6 +366,160 @@ func TestImportParsedStatementDoesNotCallLLMForStrongSemanticRefund(t *testing.T
 	}
 }
 
+func TestImportParsedStatementDoesNotCallLLMForCMBCreditCardRepayment(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+
+	if err := sqlite.Migrate(db); err != nil {
+		t.Fatalf("migrate sqlite: %v", err)
+	}
+	if err := sqlite.SeedDefaults(db); err != nil {
+		t.Fatalf("seed sqlite: %v", err)
+	}
+
+	ctx := context.Background()
+	baseSvc := NewImportService(db)
+	categoriesByID, err := baseSvc.loadCategoryLookup(ctx)
+	if err != nil {
+		t.Fatalf("load categories by id: %v", err)
+	}
+	repaymentRoot, repaymentChild := findCategoryPair(t, categoriesByID, "还款", "还款-信用卡", "transfer")
+
+	mock := &mockClassifier{}
+	svc := NewImportServiceWithClassifier(db, mock, 20, 0.65)
+	batch, err := svc.importParsedStatement(ctx, 1, "statement.pdf", parsedImportStatement{
+		Bank:        "cmb",
+		AccountMask: "1234****5678",
+		PeriodStart: "2026-03-01",
+		PeriodEnd:   "2026-03-31",
+		Items: []parsedImportItem{
+			{
+				Source:       "cmb",
+				Sequence:     1,
+				Date:         "2026-03-02",
+				Amount:       -1000,
+				Summary:      "信用卡还款",
+				Counterparty: "招商银行信用卡",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("import parsed statement: %v", err)
+	}
+	if len(mock.requests) != 0 {
+		t.Fatalf("expected no classifier request for credit card repayment, got %d", len(mock.requests))
+	}
+	if len(batch.Items) != 1 {
+		t.Fatalf("expected one batch item, got %d", len(batch.Items))
+	}
+	item := batch.Items[0]
+	if item.Status != "ready" {
+		t.Fatalf("expected ready item, got %q", item.Status)
+	}
+	if item.CategoryID == nil || *item.CategoryID != repaymentRoot.ID {
+		t.Fatalf("expected repayment category %d, got %+v", repaymentRoot.ID, item.CategoryID)
+	}
+	if item.SubcategoryID == nil || *item.SubcategoryID != repaymentChild.ID {
+		t.Fatalf("expected repayment subcategory %d, got %+v", repaymentChild.ID, item.SubcategoryID)
+	}
+}
+
+func TestImportParsedStatementRejectsEntireLLMBatchForInvalidResponseShape(t *testing.T) {
+	tests := []struct {
+		name    string
+		results func(categoryID int64) []classifier.Result
+	}{
+		{
+			name: "unknown item key",
+			results: func(categoryID int64) []classifier.Result {
+				return []classifier.Result{
+					{ItemKey: "1", Type: "expense", CategoryID: &categoryID, Confidence: 0.9},
+					{ItemKey: "unexpected", Type: "expense", CategoryID: &categoryID, Confidence: 0.9},
+				}
+			},
+		},
+		{
+			name: "duplicate item key",
+			results: func(categoryID int64) []classifier.Result {
+				return []classifier.Result{
+					{ItemKey: "1", Type: "expense", CategoryID: &categoryID, Confidence: 0.9},
+					{ItemKey: "1", Type: "expense", CategoryID: &categoryID, Confidence: 0.9},
+				}
+			},
+		},
+		{
+			name: "missing item key",
+			results: func(categoryID int64) []classifier.Result {
+				return []classifier.Result{}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = db.Close()
+			})
+
+			if err := sqlite.Migrate(db); err != nil {
+				t.Fatalf("migrate sqlite: %v", err)
+			}
+			if err := sqlite.SeedDefaults(db); err != nil {
+				t.Fatalf("seed sqlite: %v", err)
+			}
+
+			ctx := context.Background()
+			baseSvc := NewImportService(db)
+			categoriesByID, err := baseSvc.loadCategoryLookup(ctx)
+			if err != nil {
+				t.Fatalf("load categories by id: %v", err)
+			}
+			restaurantRoot, _ := findCategoryPair(t, categoriesByID, "餐饮", "", "expense")
+
+			mock := &mockClassifier{results: tt.results(restaurantRoot.ID)}
+			svc := NewImportServiceWithClassifier(db, mock, 20, 0.65)
+			batch, err := svc.importParsedStatement(ctx, 1, "statement.pdf", parsedImportStatement{
+				Bank:        "cmb",
+				AccountMask: "1234****5678",
+				PeriodStart: "2026-03-01",
+				PeriodEnd:   "2026-03-31",
+				Items: []parsedImportItem{
+					{
+						Source:       "cmb",
+						Sequence:     1,
+						Date:         "2026-03-02",
+						Amount:       -26.5,
+						Summary:      "快捷支付",
+						Counterparty: "星巴克",
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("import parsed statement: %v", err)
+			}
+			if len(batch.Items) != 1 {
+				t.Fatalf("expected one batch item, got %d", len(batch.Items))
+			}
+			item := batch.Items[0]
+			if item.Status != "skipped_unmapped" {
+				t.Fatalf("expected skipped_unmapped for invalid LLM batch response, got %q", item.Status)
+			}
+			if item.CategoryID != nil || item.SubcategoryID != nil {
+				t.Fatalf("expected invalid batch response to reject valid-looking result, got %+v", item)
+			}
+		})
+	}
+}
+
 func TestImportParsedStatementUsesLLMClassifierForAmbiguousWechatExpense(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

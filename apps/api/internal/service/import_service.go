@@ -547,31 +547,25 @@ func (s *ImportService) applyLLMBatch(
 	}
 
 	resultsByKey := make(map[string]classifier.Result, len(results))
-	duplicateKeys := make(map[string]bool)
 	for _, result := range results {
 		if _, ok := candidatesByKey[result.ItemKey]; !ok {
-			continue
+			markLLMCandidates(items, candidates, llmReasonInvalidResponse)
+			return
 		}
 		if _, exists := resultsByKey[result.ItemKey]; exists {
-			delete(resultsByKey, result.ItemKey)
-			duplicateKeys[result.ItemKey] = true
-			continue
+			markLLMCandidates(items, candidates, llmReasonInvalidResponse)
+			return
 		}
 		resultsByKey[result.ItemKey] = result
+	}
+	if len(resultsByKey) != len(candidates) {
+		markLLMCandidates(items, candidates, llmReasonInvalidResponse)
+		return
 	}
 
 	for _, candidate := range candidates {
 		key := llmItemKey(candidate.item)
-		if duplicateKeys[key] {
-			markLLMItem(&items[candidate.index], llmReasonInvalidResponse)
-			continue
-		}
-
-		result, ok := resultsByKey[key]
-		if !ok {
-			markLLMItem(&items[candidate.index], llmReasonInvalidResponse)
-			continue
-		}
+		result := resultsByKey[key]
 
 		target, ok := classifier.ValidateResult(result, categoriesByID, s.classifierMinConfidence)
 		if !ok {
@@ -1058,7 +1052,9 @@ func resolveCMBCategoryDecision(item parsedImportItem, categoryLookup map[string
 		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", item.Summary, "refund"))
 	case "账户结息":
 		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", "账户结息", "income"))
-	case "快捷支付", "消费", "一网通支付", "转账汇款", "信用卡还款":
+	case "信用卡还款":
+		return targetDecision(targetFromNames(categoryLookup, "transfer", "还款", "还款-信用卡", "transfer"))
+	case "快捷支付", "消费", "一网通支付", "转账汇款":
 		return defaultCategoryDecision{needsLLM: true}
 	default:
 		if cmb.IsCreditCardTransactionType(item.Summary) && !cmb.IsSupportedCreditCardTransactionType(item.Summary) {
