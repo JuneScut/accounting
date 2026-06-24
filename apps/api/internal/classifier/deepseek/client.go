@@ -110,7 +110,8 @@ func (c *Client) Classify(ctx context.Context, request classifier.Request) ([]cl
 }
 
 const systemPrompt = `You classify personal accounting import items.
-Return only a JSON object with an "items" array.
+Return only a JSON object with an "items" array in this exact JSON shape:
+{"items":[{"itemKey":"string","type":"expense|income|transfer|unknown","categoryId":123,"subcategoryId":456,"confidence":0.9,"reason":"short reason"}]}
 Each result must use only category IDs provided in the input categories.
 If uncertain, return type "unknown" with null categoryId and null subcategoryId.
 Do not create categories. Do not return Markdown.`
