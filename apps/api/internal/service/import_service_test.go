@@ -1,9 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"accounting/apps/api/internal/classifier"
@@ -263,6 +266,13 @@ func TestImportParsedStatementUsesLLMClassifierForAmbiguousCMBExpense(t *testing
 }
 
 func TestImportParsedStatementMarksAmbiguousExpenseUnmappedWhenLLMFails(t *testing.T) {
+	var logOutput bytes.Buffer
+	previousLogOutput := log.Writer()
+	log.SetOutput(&logOutput)
+	t.Cleanup(func() {
+		log.SetOutput(previousLogOutput)
+	})
+
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -311,6 +321,9 @@ func TestImportParsedStatementMarksAmbiguousExpenseUnmappedWhenLLMFails(t *testi
 	}
 	if item.CategoryID != nil || item.SubcategoryID != nil {
 		t.Fatalf("expected no hardcoded category fallback, got %+v", item)
+	}
+	if !strings.Contains(logOutput.String(), "LLM classification failed") || !strings.Contains(logOutput.String(), "llm unavailable") {
+		t.Fatalf("expected classifier failure in logs, got %q", logOutput.String())
 	}
 }
 

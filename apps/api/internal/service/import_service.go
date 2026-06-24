@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -542,6 +543,7 @@ func (s *ImportService) applyLLMBatch(
 		Items:      requestItems,
 	})
 	if err != nil {
+		log.Printf("LLM classification failed: candidates=%d err=%v", len(candidates), err)
 		markLLMCandidates(items, candidates, llmReasonRequestFailed)
 		return
 	}

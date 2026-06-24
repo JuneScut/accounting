@@ -83,7 +83,7 @@ func (c *Client) Classify(ctx context.Context, request classifier.Request) ([]cl
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("deepseek request failed with status %d", resp.StatusCode)
+		return nil, fmt.Errorf("deepseek request failed with status %d: %s", resp.StatusCode, truncateErrorBody(respBody))
 	}
 
 	var completion chatCompletionResponse
@@ -153,4 +153,13 @@ func mustJSON(value any) string {
 		panic(err)
 	}
 	return string(payload)
+}
+
+func truncateErrorBody(body []byte) string {
+	const maxErrorBodyLength = 2048
+	text := strings.TrimSpace(string(body))
+	if len(text) <= maxErrorBodyLength {
+		return text
+	}
+	return text[:maxErrorBodyLength] + "...(truncated)"
 }

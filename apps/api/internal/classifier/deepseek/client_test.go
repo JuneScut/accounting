@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +94,23 @@ func TestClientClassifyReturnsErrorForInvalidResponses(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+func TestClientClassifyIncludesHTTPErrorBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"invalid request: unsupported parameter thinking"}}`))
+	}))
+	defer server.Close()
+
+	client := New(Config{APIKey: "test-key", BaseURL: server.URL, Model: "deepseek-v4-flash", Timeout: time.Second})
+	_, err := client.Classify(context.Background(), classifier.Request{Items: []classifier.Item{{ItemKey: "item-1"}}})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "status 400") || !strings.Contains(err.Error(), "unsupported parameter thinking") {
+		t.Fatalf("expected status and response body in error, got %q", err.Error())
 	}
 }
 
