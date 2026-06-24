@@ -23,9 +23,14 @@ type commitImportBatchRequest struct {
 	ItemIDs []int64 `json:"itemIds"`
 }
 
-func NewImportHandler(db *sql.DB) *ImportHandler {
+func NewImportHandler(db *sql.DB, importServices ...*service.ImportService) *ImportHandler {
+	importService := service.NewImportService(db)
+	if len(importServices) > 0 && importServices[0] != nil {
+		importService = importServices[0]
+	}
+
 	return &ImportHandler{
-		service:     service.NewImportService(db),
+		service:     importService,
 		authService: service.NewAuthService(sqlite.NewAuthRepository(db)),
 	}
 }

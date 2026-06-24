@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"accounting/apps/api/internal/classifier"
 	"accounting/apps/api/internal/domain"
 	"accounting/apps/api/internal/importer/cmb"
 	"accounting/apps/api/internal/importer/wechatxlsx"
@@ -20,16 +21,33 @@ import (
 )
 
 type ImportService struct {
-	importRepo      *sqlite.ImportRepository
-	transactionRepo *sqlite.TransactionRepository
-	categoryRepo    *sqlite.CategoryRepository
+	importRepo              *sqlite.ImportRepository
+	transactionRepo         *sqlite.TransactionRepository
+	categoryRepo            *sqlite.CategoryRepository
+	classifier              classifier.Classifier
+	classifierBatchSize     int
+	classifierMinConfidence float64
 }
 
 func NewImportService(db *sql.DB) *ImportService {
+	return NewImportServiceWithClassifier(db, nil, 20, 0.65)
+}
+
+func NewImportServiceWithClassifier(db *sql.DB, importClassifier classifier.Classifier, batchSize int, minConfidence float64) *ImportService {
+	if batchSize <= 0 {
+		batchSize = 20
+	}
+	if minConfidence <= 0 {
+		minConfidence = 0.65
+	}
+
 	return &ImportService{
-		importRepo:      sqlite.NewImportRepository(db),
-		transactionRepo: sqlite.NewTransactionRepository(db),
-		categoryRepo:    sqlite.NewCategoryRepository(db),
+		importRepo:              sqlite.NewImportRepository(db),
+		transactionRepo:         sqlite.NewTransactionRepository(db),
+		categoryRepo:            sqlite.NewCategoryRepository(db),
+		classifier:              importClassifier,
+		classifierBatchSize:     batchSize,
+		classifierMinConfidence: minConfidence,
 	}
 }
 
@@ -156,10 +174,13 @@ func writeUploadToTemp(file multipart.File, pattern string) (*os.File, error) {
 }
 
 func (s *ImportService) importParsedStatement(ctx context.Context, userID int64, fileName string, statement parsedImportStatement) (domain.ImportBatch, error) {
-	categoryLookup, err := s.loadImportCategories(ctx)
+	categories, err := s.categoryRepo.List(ctx)
 	if err != nil {
 		return domain.ImportBatch{}, err
 	}
+	categoryLookup := buildImportCategoryLookup(categories)
+	categoriesByID := buildCategoryIDLookup(categories)
+	categoryCandidates := classifier.CategoryCandidates(categories)
 
 	batch, err := s.importRepo.CreateBatch(ctx, domain.ImportBatch{
 		UserID:      userID,
@@ -174,22 +195,34 @@ func (s *ImportService) importParsedStatement(ctx context.Context, userID int64,
 		return domain.ImportBatch{}, err
 	}
 
+	previewedItems := make([]domain.ImportBatchItem, 0, len(statement.Items))
+	llmCandidates := make([]llmPreviewCandidate, 0)
 	for _, item := range statement.Items {
-		batchItem, counters, err := s.previewStatementItem(ctx, userID, batch.ID, item, categoryLookup)
+		batchItem, _, needsLLM, err := s.previewStatementItemForImport(ctx, userID, batch.ID, item, categoryLookup)
 		if err != nil {
 			return domain.ImportBatch{}, err
 		}
-		if _, err := s.importRepo.CreateItem(ctx, batchItem); err != nil {
-			return domain.ImportBatch{}, err
+		if needsLLM && batchItem.Status == "skipped_unmapped" {
+			llmCandidates = append(llmCandidates, llmPreviewCandidate{
+				index: len(previewedItems),
+				item:  item,
+			})
 		}
-		batch.ImportedCount += counters.imported
-		batch.SkippedWealthCount += counters.skippedWealth
-		batch.SkippedDuplicateCount += counters.skippedDuplicate
-		batch.SkippedUnmappedCount += counters.skippedUnmapped
-		batch.MatchedRefundReversalCount += counters.matchedRefundReversal
-		batch.ImportedUnmatchedRefundCount += counters.importedUnmatchedRefund
+		previewedItems = append(previewedItems, batchItem)
 	}
 
+	s.applyLLMClassification(ctx, previewedItems, llmCandidates, categoryCandidates, categoriesByID)
+
+	batch.Items = make([]domain.ImportBatchItem, 0, len(previewedItems))
+	for _, batchItem := range previewedItems {
+		createdItem, err := s.importRepo.CreateItem(ctx, batchItem)
+		if err != nil {
+			return domain.ImportBatch{}, err
+		}
+		batch.Items = append(batch.Items, createdItem)
+	}
+
+	summarizeBatchItems(&batch)
 	if err := s.importRepo.UpdateBatch(ctx, batch); err != nil {
 		return domain.ImportBatch{}, err
 	}
@@ -444,7 +477,150 @@ type parsedImportItem struct {
 	Fingerprint   string
 }
 
+type llmPreviewCandidate struct {
+	index int
+	item  parsedImportItem
+}
+
+const (
+	llmReasonUnavailable      = "llm category unavailable"
+	llmReasonRequestFailed    = "llm category request failed"
+	llmReasonInvalidResponse  = "llm category invalid response"
+	llmReasonLowConfidence    = "llm category low confidence"
+	llmReasonInvalidSelection = "llm category invalid selection"
+)
+
+func (s *ImportService) applyLLMClassification(
+	ctx context.Context,
+	items []domain.ImportBatchItem,
+	candidates []llmPreviewCandidate,
+	categoryCandidates []classifier.CategoryCandidate,
+	categoriesByID map[int64]domain.Category,
+) {
+	if len(candidates) == 0 {
+		return
+	}
+	if s.classifier == nil {
+		markLLMCandidates(items, candidates, llmReasonUnavailable)
+		return
+	}
+
+	for start := 0; start < len(candidates); start += s.classifierBatchSize {
+		end := start + s.classifierBatchSize
+		if end > len(candidates) {
+			end = len(candidates)
+		}
+		s.applyLLMBatch(ctx, items, candidates[start:end], categoryCandidates, categoriesByID)
+	}
+}
+
+func (s *ImportService) applyLLMBatch(
+	ctx context.Context,
+	items []domain.ImportBatchItem,
+	candidates []llmPreviewCandidate,
+	categoryCandidates []classifier.CategoryCandidate,
+	categoriesByID map[int64]domain.Category,
+) {
+	requestItems := make([]classifier.Item, 0, len(candidates))
+	candidatesByKey := make(map[string]llmPreviewCandidate, len(candidates))
+	for _, candidate := range candidates {
+		key := llmItemKey(candidate.item)
+		candidatesByKey[key] = candidate
+		requestItems = append(requestItems, classifier.Item{
+			ItemKey:      key,
+			Source:       candidate.item.Source,
+			Date:         candidate.item.Date,
+			Amount:       abs(candidate.item.Amount),
+			Summary:      candidate.item.Summary,
+			Counterparty: candidate.item.Counterparty,
+			Direction:    candidate.item.Direction,
+		})
+	}
+
+	results, err := s.classifier.Classify(ctx, classifier.Request{
+		Categories: categoryCandidates,
+		Items:      requestItems,
+	})
+	if err != nil {
+		markLLMCandidates(items, candidates, llmReasonRequestFailed)
+		return
+	}
+
+	resultsByKey := make(map[string]classifier.Result, len(results))
+	duplicateKeys := make(map[string]bool)
+	for _, result := range results {
+		if _, ok := candidatesByKey[result.ItemKey]; !ok {
+			continue
+		}
+		if _, exists := resultsByKey[result.ItemKey]; exists {
+			delete(resultsByKey, result.ItemKey)
+			duplicateKeys[result.ItemKey] = true
+			continue
+		}
+		resultsByKey[result.ItemKey] = result
+	}
+
+	for _, candidate := range candidates {
+		key := llmItemKey(candidate.item)
+		if duplicateKeys[key] {
+			markLLMItem(&items[candidate.index], llmReasonInvalidResponse)
+			continue
+		}
+
+		result, ok := resultsByKey[key]
+		if !ok {
+			markLLMItem(&items[candidate.index], llmReasonInvalidResponse)
+			continue
+		}
+
+		target, ok := classifier.ValidateResult(result, categoriesByID, s.classifierMinConfidence)
+		if !ok {
+			if result.Confidence < s.classifierMinConfidence {
+				markLLMItem(&items[candidate.index], llmReasonLowConfidence)
+				continue
+			}
+			markLLMItem(&items[candidate.index], llmReasonInvalidSelection)
+			continue
+		}
+
+		applyClassifierTarget(&items[candidate.index], target)
+	}
+}
+
+func markLLMCandidates(items []domain.ImportBatchItem, candidates []llmPreviewCandidate, reason string) {
+	for _, candidate := range candidates {
+		markLLMItem(&items[candidate.index], reason)
+	}
+}
+
+func markLLMItem(item *domain.ImportBatchItem, reason string) {
+	item.Status = "skipped_unmapped"
+	item.Reason = reason
+	item.CategoryID = nil
+	item.SubcategoryID = nil
+}
+
+func applyClassifierTarget(item *domain.ImportBatchItem, target classifier.Target) {
+	item.Status = "ready"
+	item.Reason = ""
+	item.CategoryID = int64Ptr(target.CategoryID)
+	if target.SubcategoryID == nil {
+		item.SubcategoryID = nil
+		return
+	}
+	item.SubcategoryID = int64Ptr(*target.SubcategoryID)
+}
+
+func llmItemKey(item parsedImportItem) string {
+	return fmt.Sprintf("%d", item.Sequence)
+}
+
 func (s *ImportService) previewStatementItem(ctx context.Context, userID int64, batchID int64, item parsedImportItem, categoryLookup map[string]domain.Category) (domain.ImportBatchItem, importCounters, error) {
+	batchItem, counters, _, err := s.previewStatementItemForImport(ctx, userID, batchID, item, categoryLookup)
+	return batchItem, counters, err
+}
+
+func (s *ImportService) previewStatementItemForImport(ctx context.Context, userID int64, batchID int64, item parsedImportItem, categoryLookup map[string]domain.Category) (domain.ImportBatchItem, importCounters, bool, error) {
 	batchItem := domain.ImportBatchItem{
 		BatchID:      batchID,
 		Sequence:     item.Sequence,
@@ -454,8 +630,9 @@ func (s *ImportService) previewStatementItem(ctx context.Context, userID int64, 
 		Counterparty: item.Counterparty,
 	}
 
-	target, ok := resolveDefaultCategoryTarget(item, categoryLookup)
-	return s.previewItemWithTarget(ctx, userID, batchItem, item, target, ok, false)
+	decision := resolveDefaultCategoryDecision(item, categoryLookup)
+	previewedItem, counters, err := s.previewItemWithTarget(ctx, userID, batchItem, item, decision.target, decision.hasTarget, false)
+	return previewedItem, counters, decision.needsLLM, err
 }
 
 func (s *ImportService) processRefundItem(ctx context.Context, userID int64, batchItem domain.ImportBatchItem, item parsedImportItem, target categoryTargets) (domain.ImportBatchItem, importCounters, error) {
@@ -711,15 +888,22 @@ func (s *ImportService) loadImportCategories(ctx context.Context) (map[string]do
 		return nil, err
 	}
 
+	return buildImportCategoryLookup(categories), nil
+}
+
+func buildImportCategoryLookup(categories []domain.Category) map[string]domain.Category {
 	lookup := make(map[string]domain.Category)
 	for _, category := range categories {
+		if !category.IsActive {
+			continue
+		}
 		if category.ParentID == nil {
 			lookup[importCategoryKey("root", category.Type, category.Name)] = category
 			continue
 		}
 		lookup[importCategoryKey("child", category.Type, category.Name)] = category
 	}
-	return lookup, nil
+	return lookup
 }
 
 func importCategoryKey(kind string, categoryType string, name string) string {
@@ -732,12 +916,16 @@ func (s *ImportService) loadCategoryLookup(ctx context.Context) (map[int64]domai
 		return nil, err
 	}
 
+	return buildCategoryIDLookup(categories), nil
+}
+
+func buildCategoryIDLookup(categories []domain.Category) map[int64]domain.Category {
 	lookup := make(map[int64]domain.Category, len(categories))
 	for _, category := range categories {
 		lookup[category.ID] = category
 	}
 
-	return lookup, nil
+	return lookup
 }
 
 func (s *ImportService) previewItemWithTarget(
@@ -799,8 +987,8 @@ func resolveSelectedCategoryTarget(
 	categoryLookup map[string]domain.Category,
 ) (categoryTargets, bool, error) {
 	if item.CategoryID == nil {
-		target, ok := resolveDefaultCategoryTarget(parsedItem, categoryLookup)
-		return target, ok, nil
+		decision := resolveDefaultCategoryDecision(parsedItem, categoryLookup)
+		return decision.target, decision.hasTarget, nil
 	}
 
 	target, err := resolveExplicitCategoryTarget(item, categoriesByID)
@@ -808,10 +996,10 @@ func resolveSelectedCategoryTarget(
 		return categoryTargets{}, false, err
 	}
 
-	if fallback, ok := resolveDefaultCategoryTarget(parsedItem, categoryLookup); ok &&
-		fallback.categoryID == target.categoryID &&
-		fallback.subcategoryID == target.subcategoryID &&
-		fallback.transactionType == "refund" {
+	if fallback := resolveDefaultCategoryDecision(parsedItem, categoryLookup); fallback.hasTarget &&
+		fallback.target.categoryID == target.categoryID &&
+		fallback.target.subcategoryID == target.subcategoryID &&
+		fallback.target.transactionType == "refund" {
 		target.transactionType = "refund"
 	}
 
@@ -845,85 +1033,79 @@ func resolveExplicitCategoryTarget(item domain.ImportBatchItem, categoriesByID m
 	return target, nil
 }
 
-func resolveDefaultCategoryTarget(item parsedImportItem, categoryLookup map[string]domain.Category) (categoryTargets, bool) {
+type defaultCategoryDecision struct {
+	target    categoryTargets
+	hasTarget bool
+	needsLLM  bool
+}
+
+func resolveDefaultCategoryDecision(item parsedImportItem, categoryLookup map[string]domain.Category) defaultCategoryDecision {
 	switch item.Source {
 	case "wechat":
-		return resolveWeChatCategoryTarget(item, categoryLookup)
+		return resolveWeChatCategoryDecision(item, categoryLookup)
 	default:
-		return resolveCMBCategoryTarget(item, categoryLookup)
+		return resolveCMBCategoryDecision(item, categoryLookup)
 	}
 }
 
-func resolveCMBCategoryTarget(item parsedImportItem, categoryLookup map[string]domain.Category) (categoryTargets, bool) {
+func resolveCMBCategoryDecision(item parsedImportItem, categoryLookup map[string]domain.Category) defaultCategoryDecision {
 	switch item.Summary {
 	case "代发工资":
-		return targetFromNames(categoryLookup, "income", "银行账单收入", "代发工资", "income")
+		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", "代发工资", "income"))
 	case "汇入汇款":
-		return targetFromNames(categoryLookup, "income", "银行账单收入", "汇入汇款", "income")
+		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", "汇入汇款", "income"))
 	case "快捷退款", "退款":
-		return targetFromNames(categoryLookup, "income", "银行账单收入", item.Summary, "refund")
+		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", item.Summary, "refund"))
 	case "账户结息":
-		return targetFromNames(categoryLookup, "income", "银行账单收入", "账户结息", "income")
+		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", "账户结息", "income"))
 	case "快捷支付", "消费", "一网通支付", "转账汇款", "信用卡还款":
-		if target, ok := resolveMerchantKeywordExpenseTarget(item, categoryLookup); ok {
-			return target, true
+		return defaultCategoryDecision{needsLLM: true}
+	default:
+		if cmb.IsCreditCardTransactionType(item.Summary) && !cmb.IsSupportedCreditCardTransactionType(item.Summary) {
+			return defaultCategoryDecision{}
 		}
-		return targetFromNames(categoryLookup, "expense", "银行账单支出", item.Summary, "expense")
-	default:
-		return categoryTargets{}, false
+		return defaultCategoryDecision{needsLLM: true}
 	}
 }
 
-func resolveMerchantKeywordExpenseTarget(item parsedImportItem, categoryLookup map[string]domain.Category) (categoryTargets, bool) {
-	counterparty := strings.TrimSpace(item.Counterparty)
-
-	switch {
-	case strings.Contains(counterparty, "拼多多"):
-		return targetFromNames(categoryLookup, "expense", "购物", "", "expense")
-	case strings.Contains(counterparty, "美团"):
-		return targetFromNames(categoryLookup, "expense", "餐饮", "", "expense")
-	default:
-		return categoryTargets{}, false
-	}
-}
-
-func resolveWeChatCategoryTarget(item parsedImportItem, categoryLookup map[string]domain.Category) (categoryTargets, bool) {
+func resolveWeChatCategoryDecision(item parsedImportItem, categoryLookup map[string]domain.Category) defaultCategoryDecision {
 	switch {
 	case isWeChatRefundSummary(item.Summary):
-		return targetFromNames(categoryLookup, "income", "银行账单收入", "退款", "refund")
+		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", "退款", "refund"))
 	case strings.Contains(item.Summary, "信用卡还款"):
-		return targetFromNames(categoryLookup, "transfer", "还款", "还款-信用卡", "transfer")
+		return targetDecision(targetFromNames(categoryLookup, "transfer", "还款", "还款-信用卡", "transfer"))
 	case strings.Contains(item.Summary, "零钱通"):
-		return targetFromNames(categoryLookup, "transfer", "账户互转", "账户互转-平台账户", "transfer")
+		return targetDecision(targetFromNames(categoryLookup, "transfer", "账户互转", "账户互转-平台账户", "transfer"))
 	case strings.Contains(item.Summary, "二维码收款"):
-		return targetFromNames(categoryLookup, "income", "转账收入", "转账收入-收款到账", "income")
+		return targetDecision(targetFromNames(categoryLookup, "income", "转账收入", "转账收入-收款到账", "income"))
 	case strings.Contains(item.Summary, "转账") && item.Direction == "收入":
-		return targetFromNames(categoryLookup, "income", "转账收入", "转账收入-他人转入", "income")
+		return targetDecision(targetFromNames(categoryLookup, "income", "转账收入", "转账收入-他人转入", "income"))
 	case strings.Contains(item.Summary, "群收款"):
-		return targetFromNames(categoryLookup, "transfer", "收款", "收款-个人往来", "transfer")
+		return targetDecision(targetFromNames(categoryLookup, "transfer", "收款", "收款-个人往来", "transfer"))
 	case strings.Contains(item.Summary, "红包") && item.Direction == "收入":
-		return targetFromNames(categoryLookup, "income", "红包", "红包-微信红包", "income")
+		return targetDecision(targetFromNames(categoryLookup, "income", "红包", "红包-微信红包", "income"))
 	case item.Direction == "中性交易":
-		return targetFromNames(categoryLookup, "transfer", "账户互转", "", "transfer")
+		return targetDecision(targetFromNames(categoryLookup, "transfer", "账户互转", "", "transfer"))
 	case item.Direction == "收入":
-		return targetFromNames(categoryLookup, "income", "银行账单收入", "", "income")
+		return targetDecision(targetFromNames(categoryLookup, "income", "银行账单收入", "", "income"))
 	case item.Direction == "支出":
-		if target, ok := resolveMerchantKeywordExpenseTarget(item, categoryLookup); ok {
-			return target, true
-		}
-		return targetFromNames(categoryLookup, "expense", "银行账单支出", "消费", "expense")
+		return defaultCategoryDecision{needsLLM: true}
 	default:
 		switch {
 		case strings.Contains(item.Summary, "付款"):
-			if target, ok := resolveMerchantKeywordExpenseTarget(item, categoryLookup); ok {
-				return target, true
-			}
-			return targetFromNames(categoryLookup, "expense", "银行账单支出", "消费", "expense")
+			return defaultCategoryDecision{needsLLM: true}
 		case strings.Contains(item.Summary, "收款"):
-			return targetFromNames(categoryLookup, "income", "转账收入", "转账收入-收款到账", "income")
+			return targetDecision(targetFromNames(categoryLookup, "income", "转账收入", "转账收入-收款到账", "income"))
 		default:
-			return categoryTargets{}, false
+			return defaultCategoryDecision{needsLLM: true}
 		}
+	}
+}
+
+func targetDecision(target categoryTargets, ok bool) defaultCategoryDecision {
+	return defaultCategoryDecision{
+		target:    target,
+		hasTarget: ok,
 	}
 }
 

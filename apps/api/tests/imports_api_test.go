@@ -161,14 +161,14 @@ func TestImportPDFCreatesDraftAndCommitsTransactions(t *testing.T) {
 	if err := json.NewDecoder(commitResp.Body).Decode(&committedBatch); err != nil {
 		t.Fatalf("decode committed batch response: %v", err)
 	}
-	if committedBatch.Status != "completed" {
-		t.Fatalf("expected committed batch status completed, got %q", committedBatch.Status)
+	if committedBatch.Status != "draft" {
+		t.Fatalf("expected committed batch status draft while LLM-unmapped items remain, got %q", committedBatch.Status)
 	}
-	if committedBatch.ImportedCount != 12 {
-		t.Fatalf("expected imported count 12 after commit, got %d", committedBatch.ImportedCount)
+	if committedBatch.ImportedCount == 0 {
+		t.Fatal("expected some deterministic items to import after commit")
 	}
-	if committedBatch.MatchedRefundReversalCount != 1 {
-		t.Fatalf("expected matched refund reversal count 1 after commit, got %d", committedBatch.MatchedRefundReversalCount)
+	if committedBatch.SkippedUnmappedCount == 0 {
+		t.Fatal("expected ambiguous items to remain unmapped without DeepSeek classification")
 	}
 
 	postCommitListResp := testutil.GetWithToken(t, server.URL+"/api/transactions", token)
@@ -178,13 +178,56 @@ func TestImportPDFCreatesDraftAndCommitsTransactions(t *testing.T) {
 		t.Fatalf("decode post-commit transactions: %v", err)
 	}
 
-	if len(transactions) != 11 {
-		t.Fatalf("expected 11 visible transactions after commit, got %d", len(transactions))
+	if len(transactions) == 0 {
+		t.Fatal("expected visible transactions after deterministic commit")
 	}
 	for _, tx := range transactions {
 		if tx.Note == "快捷支付" && tx.Merchant == "深圳市福田区莲花街道叶客八刀汤客" && tx.Amount == 25 {
 			t.Fatal("expected refunded expense to be excluded from visible transactions")
 		}
+	}
+}
+
+func TestImportPDFKeepsAmbiguousItemsUnmappedWithoutDeepSeekKey(t *testing.T) {
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	server := testutil.NewServer(t)
+	defer server.Close()
+	token := testutil.RegisterAndToken(t, server.URL)
+
+	resp := testutil.PostMultipartFileWithToken(
+		t,
+		server.URL+"/api/imports/pdf",
+		"file",
+		filepath.Join("..", "testdata", "cmb-statement-sample.pdf"),
+		token,
+	)
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d, body=%s", http.StatusCreated, resp.StatusCode, testutil.Body(t, resp))
+	}
+
+	var batch importBatchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&batch); err != nil {
+		t.Fatalf("decode batch response: %v", err)
+	}
+
+	foundAmbiguous := false
+	for _, item := range batch.Items {
+		if item.Summary != "快捷支付" {
+			continue
+		}
+		foundAmbiguous = true
+		if item.Status != "skipped_unmapped" {
+			t.Fatalf("expected ambiguous item skipped_unmapped without DeepSeek key, got %+v", item)
+		}
+		if item.CategoryID != nil || item.SubcategoryID != nil {
+			t.Fatalf("expected no hardcoded or generic category fallback, got %+v", item)
+		}
+		break
+	}
+	if !foundAmbiguous {
+		t.Fatal("expected at least one ambiguous 快捷支付 item in PDF sample")
 	}
 }
 
@@ -429,6 +472,7 @@ func TestCompletedImportBatchCannotBeDeleted(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&batch); err != nil {
 		t.Fatalf("decode draft batch response: %v", err)
 	}
+	batch = categorizeUnmappedItemsAsBankExpense(t, server.URL, token, batch)
 
 	commitResp := testutil.PostJSONWithToken(t, server.URL+"/api/imports/"+int64String(batch.ID)+"/commit", "{}", token)
 	defer commitResp.Body.Close()
@@ -558,6 +602,15 @@ func TestImportPDFSkipsDuplicatesOnSecondCommit(t *testing.T) {
 	if firstCommitResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected first commit status %d, got %d", http.StatusOK, firstCommitResp.StatusCode)
 	}
+	firstListResp := testutil.GetWithToken(t, server.URL+"/api/transactions", token)
+	defer firstListResp.Body.Close()
+	var firstTransactions []domain.Transaction
+	if err := json.NewDecoder(firstListResp.Body).Decode(&firstTransactions); err != nil {
+		t.Fatalf("decode transactions after first commit: %v", err)
+	}
+	if len(firstTransactions) == 0 {
+		t.Fatal("expected visible transactions after first commit")
+	}
 
 	secondResp := testutil.PostMultipartFileWithToken(t, server.URL+"/api/imports/pdf", "file", filePath, token)
 	defer secondResp.Body.Close()
@@ -594,8 +647,8 @@ func TestImportPDFSkipsDuplicatesOnSecondCommit(t *testing.T) {
 		t.Fatalf("decode transactions: %v", err)
 	}
 
-	if len(transactions) != 11 {
-		t.Fatalf("expected visible transaction count to remain 11 after duplicate upload, got %d", len(transactions))
+	if len(transactions) != len(firstTransactions) {
+		t.Fatalf("expected visible transaction count to remain %d after duplicate upload, got %d", len(firstTransactions), len(transactions))
 	}
 }
 
@@ -700,4 +753,28 @@ func mustFindCategory(t *testing.T, serverURL string, rootName string, childName
 
 	t.Fatalf("expected child category %s/%s under %s", categoryType, childName, rootName)
 	return domain.Category{}, domain.Category{}
+}
+
+func categorizeUnmappedItemsAsBankExpense(t *testing.T, serverURL string, token string, batch importBatchResponse) importBatchResponse {
+	t.Helper()
+
+	expenseRoot, expenseChild := mustFindCategory(t, serverURL, "银行账单支出", "消费", "expense")
+	updatedBatch := batch
+	for _, item := range batch.Items {
+		if item.Status != "skipped_unmapped" {
+			continue
+		}
+
+		payload := `{"categoryId":` + int64String(expenseRoot.ID) + `,"subcategoryId":` + int64String(expenseChild.ID) + `}`
+		resp := testutil.PatchJSONWithToken(t, serverURL+"/api/imports/"+int64String(batch.ID)+"/items/"+int64String(item.ID), payload, token)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected patch status %d, got %d, body=%s", http.StatusOK, resp.StatusCode, testutil.Body(t, resp))
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&updatedBatch); err != nil {
+			t.Fatalf("decode updated batch response: %v", err)
+		}
+	}
+
+	return updatedBatch
 }

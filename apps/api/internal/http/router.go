@@ -7,14 +7,19 @@ import (
 
 	"accounting/apps/api/internal/handler"
 	"accounting/apps/api/internal/respond"
+	"accounting/apps/api/internal/service"
 )
 
-func NewRouter(db *sql.DB) http.Handler {
+func NewRouter(db *sql.DB, importServices ...*service.ImportService) http.Handler {
 	mux := http.NewServeMux()
+	var importService *service.ImportService
+	if len(importServices) > 0 {
+		importService = importServices[0]
+	}
 
 	categoryHandler := handler.NewCategoryHandler(db)
 	transactionHandler := handler.NewTransactionHandler(db)
-	importHandler := handler.NewImportHandler(db)
+	importHandler := handler.NewImportHandler(db, importService)
 	authHandler := handler.NewAuthHandler(db)
 
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
